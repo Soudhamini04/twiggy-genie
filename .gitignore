@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.db
+*.db-*
+node_modules/
+.next/
+dist/
+data/*.json
+data/*.csv
+data/*.zip
+
+pytest-of-*/

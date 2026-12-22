@@ -1,0 +1,137 @@
+# Twiggy Genie architecture
+
+**Status: Day 1 foundation, full architecture planned.**
+
+## System diagram
+
+```mermaid
+flowchart LR
+    User[Web user] --> UI[Next.js Genie chat and cart]
+    UI --> Agent[Genie agent / streaming API]
+    Agent --> MCP[MCP server /mcp]
+    External[Claude / Cursor / Inspector] --> MCP
+    UI --> Auth[Auth and profile REST]
+    Auth --> DB[(PostgreSQL / local SQLite)]
+    MCP --> Services[Commerce services]
+    Services --> Policy[Deterministic guardrails]
+    Services --> DB
+    UI --> Events[Order event stream]
+    Events --> DB
+    Simulator[Order status simulator] --> DB
+```
+
+The agent calls the same MCP tools used by external clients; REST commands and tool wrappers share the commerce services. Only auth/profile and an initial catalogue read API exist today. MCP, agent, simulator and event stream are planned.
+
+## Data model
+
+```mermaid
+erDiagram
+    USERS ||--|| PROFILES : owns
+    USERS ||--o{ AUTH_TOKENS : authenticates
+    USERS ||--|| CARTS : owns
+    RESTAURANTS ||--|{ DISHES : serves
+    CARTS ||--o{ CART_ITEMS : contains
+    DISHES ||--o{ CART_ITEMS : selected_as
+    USERS ||--o{ CONFIRMATIONS : owns
+    CARTS ||--o{ CONFIRMATIONS : previews
+    USERS ||--o{ ORDERS : places
+    RESTAURANTS ||--o{ ORDERS : fulfils
+    CONFIRMATIONS ||--o| ORDERS : authorizes
+    ORDERS ||--|{ ORDER_ITEMS : contains
+    DISHES ||--o{ ORDER_ITEMS : references
+    ORDERS ||--o{ ORDER_EVENTS : tracks
+```
+
+| Table | Principal columns | Key decisions |
+|---|---|---|
+| users | id PK, email, password_hash, is_eval, created_at | UUID identity; normal unique email; dedicated passwordless eval users |
+| profiles | user_id PK/FK, city, address, lat/lng, location_source, diet, allergens, budget_paise, version | Four diet values, normalized allergens; revision for checkout invalidation |
+| auth_tokens | token_hash PK, user_id FK, created_at, expires_at | Random opaque secrets, stored as SHA-256 hashes |
+| restaurants | id PK, name, city, cuisine, description, lat/lng, rating, open_hours, is_open, price_band | Preserve dataset IDs and untrusted text; city/cuisine indexes |
+| dishes | id PK, restaurant_id FK, name, veg_type, jain_friendly, spice_level, allergens, price_paise, prep_minutes, rating | Preserve source IDs; enforce 0–5 spice, nonnegative ranges |
+| carts | id PK, user_id FK unique, version, updated_at | Exactly one active cart per user; every mutation increments version |
+| cart_items | cart_id + dish_id composite PK/FK, quantity | Unique dish per cart; quantities 1–99 |
+| confirmations | id PK, token_hash unique, user_id/cart_id FK, cart_version, profile_version, snapshot_digest, total_paise, stage, created_at, expires_at, consumed_at | One-time token bound to exact checkout state |
+| orders | id PK, user_id, restaurant_id, confirmation_id unique FK, status, total_paise, eta_minutes, delivery address + coordinates, placed_at, updated_at | Immutable purchase snapshot, unique authorizing confirmation |
+| order_items | order_id + dish_id composite PK/FK, name, unit_price_paise, quantity, veg_type, jain_friendly, allergens | Preserve item facts even when catalogue changes |
+| order_events | id PK, order_id FK, status, created_at | Unique (order_id,status) event; supports resumable tracking |
+
+All columns and constraints are implemented in app/models.py and initial Alembic migration. A foreign key establishes a relationship, not authorization: services must query WHERE user_id = authenticated_user.id. Service checks for cart and confirmation ownership are upcoming. Do not pass user_id supplied by an LLM or client into an ownership query unchecked.
+
+## Planned commerce behavior
+
+- Search starts with authenticated profile city, open restaurant, dietary/allergen compatibility. A request may add stricter constraints, never weaken stored profile constraints incidentally.
+- Actual menu prices/rating/prep power search. Return matched dishes and ETA, not merely cuisines.
+- ETA: prep_minutes + ceil(distance_km / assumed_speed_kmh * 60). Use Haversine great-circle distance, choose and document an assumed urban speed (e.g. 18 km/h), and label it an estimate rather than routing truth. Cart with dishes prepared in parallel uses the maximum prep time. The current profile stores city-center fallback or provided coordinates.
+- Single restaurant per cart is the proposed simplification. A conflicting add must prompt a user to replace the cart or continue current selection, without silent loss. Confirm this design in Day 2.
+- Allergen: intersect dish and user allergens; reject any intersection. Unknown labels must fail safely. Jain requires veg plus jain_friendly, veg excludes egg and meat, eggetarian allows veg and egg, nonveg permits all diet types subject to other constraints.
+- Closed flag: false always blocks search suggestions and placement. Repeat checks at mutation and checkout rather than trusting an earlier search result.
+- Keep budget preference separate from explicit request ceiling. A request for a large group may legitimately exceed default budget; surface the cost and never silently override a stated hard ceiling. For explicit budget increases, require user acknowledgment.
+- Above 200000 paise (₹2,000), require a second distinct confirmation before creating an order. A threshold alone is not authorization.
+
+## Planned confirmation flow
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant A as Agent / external MCP host
+    participant M as MCP tool
+    participant C as Commerce service
+    participant D as DB
+    A->>M: preview_order
+    M->>C: validate and snapshot
+    C->>D: store version-bound expiring confirmation
+    C-->>A: cart, total, confirmation id
+    A-->>U: Show exact preview and ask yes/no
+    U->>A: yes
+    A->>M: place_order(confirmation_id)
+    M->>C: verify ownership, expiry, versions, content and eligibility
+    alt High value first confirmation
+        C-->>A: second confirmation required
+        A-->>U: show total again
+        U->>A: yes
+        A->>M: place_order(final_confirmation_id)
+    end
+    C->>D: transaction: lock cart/confirmation, consume, insert order, clear cart
+    C-->>A: order id/status
+```
+
+The backend must enforce token expiry, cart/profile version plus canonical snapshot digest, ownership, single-use, current restaurant state, price, diet, allergens, quantity and high-value confirmation stage. Atomic transaction and PostgreSQL row locks prevent two simultaneous redemption attempts; unique orders.confirmation_id is defense in depth. Re-read price/eligibility at placement. Any cart/profile or cost change invalidates old confirmation. Explicit user yes gating must be enforced by Genie conversation state; an external MCP tool host is responsible for presenting the preview and collecting human assent. The server can enforce the confirmation-token protocol but cannot independently infer a human said yes from a bearer-authenticated RPC alone. Never claim it can.
+
+## Proposed MCP tool contracts (implement Day 3)
+
+Keep exact names and /mcp route. Schemas below are proposed, not yet exposed. Return typed structured results/errors. Derive user from Authorization bearer header, never input user_id. Support conventional aliases if test contract requires them.
+
+| Tool | Proposed inputs | Outputs |
+|---|---|---|
+| search_restaurants | cuisine?, query?, veg_type?, max_price?, min_rating?, max_eta_minutes?, min_spice?, limit? | restaurants plus matched safe dish summaries |
+| get_menu | restaurant_id, optional filters | safe structured dish records and availability |
+| add_to_cart | dish_id, quantity, optional operation (add/set/remove) | updated cart or stable error code |
+| view_cart | none | items, subtotal, total, version, ETA, warnings |
+| preview_order | none (optional explicit budget constraint) | total, items, confirmation_id, expires_at, stage |
+| place_order | confirmation_id | order or second-confirmation challenge |
+| track_order | order_id | status, ETA and event history |
+| cancel_order | order_id | status or denial if too late |
+
+Use official Streamable HTTP SDK. Verify initialize, tools/list and tools/call using MCP Inspector and a real token against live deployment. Do not use a fake REST stand-in.
+
+## Simulator
+
+PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED. Permit cancellation only from defined early states, terminal otherwise. Simulate timestamps from persisted placed_at rather than in-memory per-process timers, or atomically persist transitions on a worker. This supports restarts, avoids duplicate events, and allows SSE subscribers to resume using event history.
+
+## Prompt injection
+
+Data entered by a restaurant is untrusted. Preserve source descriptions at rest for reproducibility but omit them from the agent-facing DTO. No prompt or tool result is privileged simply because it came from the catalogue. Later use explicit structured schema allowlists for names/cuisine/ratings and tool results, handle refusal, and constrain dangerous actions in service code.
+
+## Evals (M6 planned)
+
+Run at least 25 (prefer all 40) intents in fresh eval user sessions on the same agent and MCP path as production. Use intent profile, then user message, capture structured tool calls/cart snapshots/orders. Verify expectations deterministically where possible. Use controlled user replies for clarification and confirmation tests. Record per-intent results (including skipped/failed tasks), constraint violations, actual tool counts, wall-clock latency, billed token counts and cost computed from documented provider rates. Do not claim a 100% success rate for simply emitting a refusal on feasible orders, or for missing metrics. Include cases with wrong restaurant name and contradictory budget/quantity; document failure/fix.
+
+## Trade-offs
+
+- SQLAlchemy over raw SQL: portable models and migrations; explicit transactions still essential.
+- SQLite local / PostgreSQL deploy: easy setup, production row locks/concurrency differ; test both before submission.
+- Opaque tokens over JWT: simple revocation and no claims to mistrust, at cost of DB lookup per request.
+- JSON allergy labels: easy seed and application-level intersection for small 3,000-dish data; large catalogues may prefer relational allergen tables or PostgreSQL GIN indexes.
+- City-center fallback avoids external geocoding requirement for eval endpoint, but is only an estimate for an unknown address.
+- Source dataset only provides synthetic allergen tags, not true cross-contamination risk. Never promise medical safety.

@@ -1,0 +1,141 @@
+# Twiggy Genie — Day 1 foundation
+
+India AI Open · Round 2 · AI Engineer (Build). This is an in-progress starter, **not yet a submission-ready solution**. The user must review and understand the code.
+
+## Setup
+
+Requirements: Python 3.11+ (tested on 3.12), Git, internet to download the official v1 dataset and install packages. Node is only required on the frontend day.
+
+From the project root (Linux/macOS/Git Bash):
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r backend/requirements-dev.txt
+cp .env.example .env
+export PYTHONPATH=backend
+python -m scripts.download_dataset
+python -m scripts.audit
+python -m alembic -c backend/alembic.ini upgrade head
+python -m scripts.seed
+python -m pytest -q backend/tests
+python -m uvicorn app.main:app --reload --port 8000
+```
+
+Windows PowerShell: use `py -m venv .venv`, `.\.venv\Scripts\Activate.ps1`, `Copy-Item .env.example .env`, and `$env:PYTHONPATH = "backend"`. Remaining commands are identical.
+
+Visit http://127.0.0.1:8000/docs for interactive OpenAPI docs, and http://127.0.0.1:8000/api/health for catalogue counts.
+
+The JSON input files are deliberately excluded from Git. The downloader checks the v1 archive SHA-256 and extracts just the three JSON files. If you already have the official archive, copy its restaurants.json, dishes.json, intents.json into data/ instead.
+
+## Test token (required competition contract)
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
+The result is exactly `{"token":"..."}`. Each call creates a fresh user, profile, and cart in one transaction. Copy the returned token and use it in the Authorization header.
+
+```bash
+curl http://127.0.0.1:8000/api/profile \
+  -H 'Authorization: Bearer YOUR_TOKEN'
+curl http://127.0.0.1:8000/api/catalog/restaurants/R001/menu \
+  -H 'Authorization: Bearer YOUR_TOKEN'
+```
+
+Alternatively use Swagger UI: click Authorize, enter the token without adding the Bearer prefix, then try the protected routes.
+
+**MCP is not yet implemented**, so this token currently authenticates only REST routes; Day 3 must connect the same token verifier to /mcp.
+
+## Local test login
+
+No shared public password or account is seeded. Create a disposable account with POST /api/auth/signup:
+
+```json
+{
+  "email": "demo@example.test",
+  "password": "local-demo-pass-123",
+  "profile": {
+    "city": "Bengaluru",
+    "address": "Example delivery address",
+    "diet": "veg",
+    "allergens": ["peanut"],
+    "budget": 500
+  }
+}
+```
+
+Then POST /api/auth/login with the email and password. Repeated signup of the same email returns 409. Avoid using this sample password for a real account. Both signup and login return a bearer token.
+
+## Development database
+
+SQLite runs locally by default. Set DATABASE_URL in the private .env file to a PostgreSQL URL using the psycopg driver (e.g. `postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=require`) and run the migration and seed commands against that database. PostgreSQL is the intended deployment target, but connection and concurrency tests against a real instance have not been done on Day 1.
+
+The seed is idempotent for v1 restaurant/dish IDs. Do not use the seed to mutate live catalogue prices while checkout is running without implementing appropriate versioning.
+
+## Feature status
+
+| Requirement | Day 1 status |
+|---|---|
+| M1 | Backend signup/login, profile creation/read, Argon2 password hashing, hashed token expiry, fresh eval users and carts. Profile edits, frontend auth, abuse protection and order/cart service isolation pending. |
+| M2 | 120 restaurants and 3,000 dishes imported; authenticated raw structured menu endpoint. Search, ETA, mutations, checkout, lifecycle pending. |
+| M3 | Exact /api/eval/token implemented; all eight MCP tools and real client integration pending. |
+| M4 | Not implemented. |
+| M5 | Pure diet/allergen/closed restaurant eligibility policy and tests; injection-bearing descriptions excluded from menu API. No order/cart mutation routes yet, so enforcement through those routes is pending. |
+| M6 | Dataset audit and backend tests only. No LLM intent evaluation, success rate, tool counts, latency or cost claimed. |
+| G1–G3 and bonus | Planned, not implemented. |
+
+## Quality and production notes
+
+- Never put tokens, passwords, database URLs or LLM keys in Git, browser logs, chat traces or public files.
+- Public /api/eval/token is required; before deployment add suitable rate limiting and expiration/cleanup of disposable eval users, without breaking evaluator access.
+- The catalogue is synthetic, and allergen flags are not a guarantee of real-world safety or cross-contamination.
+- Address coordinates come from caller-provided values, otherwise a deterministic city-center fallback flagged as approximate. Address geocoding/selection is pending.
+- Dataset is_open is an authoritative snapshot. Decide whether/how to evaluate open_hours (including overnight ranges) separately without making automated tests time-dependent.
+- Store exact rupee values internally in integer paise. Current Day 1 endpoint returns rupees.
+- Never send the dataset's raw description field to a model; use typed, allow-listed fields.
+- Before deployment add security hardening (login/eval throttling, HTTPS, appropriate CORS and token transport), profile edit validation and cart/order ownership enforcement.
+
+## Evaluation results
+
+Day 1 is a unit/integration test suite, not the 25+ sample-intent end-to-end evaluation required by M6. Honest M6 metrics are currently **not available**. See docs/DATASET_AUDIT.md for actual input data and ARCHITECTURE.md for the upcoming evaluation plan.
+
+## AI usage log
+
+| Date | AI assistance | User review |
+|---|---|---|
+| 21 Dec 2026 | ChatGPT inspected the supplied dataset, proposed the architecture, generated Day 1 Python scaffold, migration, importer and tests/documentation. | Review each file, reproduce the tests, write notes in your own words and record changes you make. |
+
+Keep the log up to date. Do not claim to have written or verified work you have not personally reviewed.
+
+## Git
+
+Create your own **new public** GitHub repository after the challenge unlock. Do not initialize it with a second README if pushing this existing project. From the extracted root:
+
+```bash
+git init
+git branch -M main
+git add .
+git status --short
+git commit -m "Day 1: inspect dataset and initialize commerce foundation"
+git remote add origin https://github.com/YOUR_USERNAME/twiggy-genie.git
+git push -u origin main
+```
+
+Review git status before committing. The .env, DB, dataset JSON and virtual environment are ignored. After the repo is created, check the repo's public visibility and make genuine commits as you develop.
+
+## Read next
+
+- ARCHITECTURE.md — target diagrams, data model, invariants and trade-offs.
+- docs/DAY1_GUIDE.md — walkthrough of the code and practice tasks.
+- docs/DATASET_AUDIT.md — measured dataset findings.
+
+### Verification performed on 21 Dec 2026
+
+- Actual v1 seed: 120 restaurants, 3,000 dishes.
+- Alembic migration applied on SQLite; schema check found no new operations.
+- PostgreSQL migration SQL generated offline (not applied to a live PostgreSQL server).
+- Pytest: **14 passed, 2 third-party deprecation warnings**, 9.75 s in the development environment. This timing is test-suite runtime, not agent latency.
+- Local Uvicorn HTTP smoke test: health, eval token, authenticated profile and R001 menu all returned HTTP 200.
