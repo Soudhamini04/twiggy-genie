@@ -1,6 +1,6 @@
 # Twiggy Genie architecture
 
-**Status: Day 1 foundation, full architecture planned.**
+**Status: Day 2 backend commerce implemented; MCP, Genie and deployment planned.**
 
 ## System diagram
 
@@ -20,7 +20,7 @@ flowchart LR
     Simulator[Order status simulator] --> DB
 ```
 
-The agent calls the same MCP tools used by external clients; REST commands and tool wrappers share the commerce services. Only auth/profile and an initial catalogue read API exist today. MCP, agent, simulator and event stream are planned.
+The agent calls the same MCP tools used by external clients; REST commands and tool wrappers share the commerce services. Auth/profile, catalogue search, carts, checkout and the persisted simulator exist. MCP, agent and event stream are planned.
 
 ## Data model
 
@@ -49,27 +49,27 @@ erDiagram
 | auth_tokens | token_hash PK, user_id FK, created_at, expires_at | Random opaque secrets, stored as SHA-256 hashes |
 | restaurants | id PK, name, city, cuisine, description, lat/lng, rating, open_hours, is_open, price_band | Preserve dataset IDs and untrusted text; city/cuisine indexes |
 | dishes | id PK, restaurant_id FK, name, veg_type, jain_friendly, spice_level, allergens, price_paise, prep_minutes, rating | Preserve source IDs; enforce 0–5 spice, nonnegative ranges |
-| carts | id PK, user_id FK unique, version, updated_at | Exactly one active cart per user; every mutation increments version |
+| carts | id PK, user_id FK unique, version, updated_at, policy JSON | Exactly one active cart per user; every mutation increments version |
 | cart_items | cart_id + dish_id composite PK/FK, quantity | Unique dish per cart; quantities 1–99 |
 | confirmations | id PK, token_hash unique, user_id/cart_id FK, cart_version, profile_version, snapshot_digest, total_paise, stage, created_at, expires_at, consumed_at | One-time token bound to exact checkout state |
 | orders | id PK, user_id, restaurant_id, confirmation_id unique FK, status, total_paise, eta_minutes, delivery address + coordinates, placed_at, updated_at | Immutable purchase snapshot, unique authorizing confirmation |
 | order_items | order_id + dish_id composite PK/FK, name, unit_price_paise, quantity, veg_type, jain_friendly, allergens | Preserve item facts even when catalogue changes |
 | order_events | id PK, order_id FK, status, created_at | Unique (order_id,status) event; supports resumable tracking |
 
-All columns and constraints are implemented in app/models.py and initial Alembic migration. A foreign key establishes a relationship, not authorization: services must query WHERE user_id = authenticated_user.id. Service checks for cart and confirmation ownership are upcoming. Do not pass user_id supplied by an LLM or client into an ownership query unchecked.
+All columns and constraints are implemented in app/models.py and initial Alembic migration. A foreign key establishes a relationship, not authorization: services must query WHERE user_id = authenticated_user.id. Cart, confirmation, order and profile service checks now enforce authenticated ownership. Do not pass user_id supplied by an LLM or client into an ownership query unchecked.
 
-## Planned commerce behavior
+## Commerce behavior implemented on Day 2
 
 - Search starts with authenticated profile city, open restaurant, dietary/allergen compatibility. A request may add stricter constraints, never weaken stored profile constraints incidentally.
 - Actual menu prices/rating/prep power search. Return matched dishes and ETA, not merely cuisines.
-- ETA: prep_minutes + ceil(distance_km / assumed_speed_kmh * 60). Use Haversine great-circle distance, choose and document an assumed urban speed (e.g. 18 km/h), and label it an estimate rather than routing truth. Cart with dishes prepared in parallel uses the maximum prep time. The current profile stores city-center fallback or provided coordinates.
-- Single restaurant per cart is the proposed simplification. A conflicting add must prompt a user to replace the cart or continue current selection, without silent loss. Confirm this design in Day 2.
+- ETA: prep_minutes + ceil(distance_km / assumed_speed_kmh * 60). Use Haversine great-circle distance, choose and document an assumed urban speed (e.g. 18 km/h), and label it an estimate rather than routing truth. Cart with dishes prepared in parallel uses the maximum prep time. The implementation uses 18 km/h and exposes the city-center fallback or provided coordinates.
+- Single restaurant per cart is the proposed simplification. A conflicting add must prompt a user to replace the cart or continue current selection, without silent loss. The implementation rejects mixed restaurant carts and requires an explicit swap or clear.
 - Allergen: intersect dish and user allergens; reject any intersection. Unknown labels must fail safely. Jain requires veg plus jain_friendly, veg excludes egg and meat, eggetarian allows veg and egg, nonveg permits all diet types subject to other constraints.
 - Closed flag: false always blocks search suggestions and placement. Repeat checks at mutation and checkout rather than trusting an earlier search result.
 - Keep budget preference separate from explicit request ceiling. A request for a large group may legitimately exceed default budget; surface the cost and never silently override a stated hard ceiling. For explicit budget increases, require user acknowledgment.
-- Above 200000 paise (₹2,000), require a second distinct confirmation before creating an order. A threshold alone is not authorization.
+- Above 200000 paise (₹2,000) or the profile default budget, require a second distinct confirmation before creating an order. A threshold alone is not authorization.
 
-## Planned confirmation flow
+## Implemented backend confirmation flow (agent human assent still planned)
 
 ```mermaid
 sequenceDiagram
@@ -96,7 +96,7 @@ sequenceDiagram
     C-->>A: order id/status
 ```
 
-The backend must enforce token expiry, cart/profile version plus canonical snapshot digest, ownership, single-use, current restaurant state, price, diet, allergens, quantity and high-value confirmation stage. Atomic transaction and PostgreSQL row locks prevent two simultaneous redemption attempts; unique orders.confirmation_id is defense in depth. Re-read price/eligibility at placement. Any cart/profile or cost change invalidates old confirmation. Explicit user yes gating must be enforced by Genie conversation state; an external MCP tool host is responsible for presenting the preview and collecting human assent. The server can enforce the confirmation-token protocol but cannot independently infer a human said yes from a bearer-authenticated RPC alone. Never claim it can.
+The backend must enforce token expiry, cart/profile version plus canonical snapshot digest, ownership, single-use, current restaurant state, price, diet, allergens, quantity and high-value confirmation stage. Atomic transaction and a per-user cart write lock prevent simultaneous redemption; unique orders.confirmation_id is defense in depth. Live PostgreSQL concurrency is not yet tested. Re-read price/eligibility at placement. Any cart/profile or cost change invalidates old confirmation. Explicit user yes gating must be enforced by Genie conversation state; an external MCP tool host is responsible for presenting the preview and collecting human assent. The server can enforce the confirmation-token protocol but cannot independently infer a human said yes from a bearer-authenticated RPC alone. Never claim it can.
 
 ## Proposed MCP tool contracts (implement Day 3)
 
@@ -117,7 +117,7 @@ Use official Streamable HTTP SDK. Verify initialize, tools/list and tools/call u
 
 ## Simulator
 
-PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED. Permit cancellation only from defined early states, terminal otherwise. Simulate timestamps from persisted placed_at rather than in-memory per-process timers, or atomically persist transitions on a worker. This supports restarts, avoids duplicate events, and allows SSE subscribers to resume using event history.
+PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED. Permit cancellation only from defined early states, terminal otherwise. The simulator uses persisted placed_at timestamps with 8, 16, 28 and 45 second demo thresholds; track and optional worker persist missing transitions. This supports restarts, avoids duplicate events, and allows SSE subscribers to resume using event history.
 
 ## Prompt injection
 

@@ -111,6 +111,8 @@ class Cart(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    # Additional constraints for the current order, never weaken the profile.
+    policy: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     __table_args__ = (CheckConstraint("version > 0", name="positive_cart_version"),)
 
 

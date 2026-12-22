@@ -1,4 +1,4 @@
-# Twiggy Genie — Day 1 foundation
+# Twiggy Genie — Day 2 commerce backend
 
 India AI Open · Round 2 · AI Engineer (Build). This is an in-progress starter, **not yet a submission-ready solution**. The user must review and understand the code.
 
@@ -25,6 +25,8 @@ python -m uvicorn app.main:app --reload --port 8000
 Windows PowerShell: use `py -m venv .venv`, `.\.venv\Scripts\Activate.ps1`, `Copy-Item .env.example .env`, and `$env:PYTHONPATH = "backend"`. Remaining commands are identical.
 
 Visit http://127.0.0.1:8000/docs for interactive OpenAPI docs, and http://127.0.0.1:8000/api/health for catalogue counts.
+
+For an existing Day 1 project, apply the new migration with the same upgrade command; no reseed is required. See docs/DAY2_GUIDE.md for the endpoint walkthrough.
 
 The JSON input files are deliberately excluded from Git. The downloader checks the v1 archive SHA-256 and extracts just the three JSON files. If you already have the official archive, copy its restaurants.json, dishes.json, intents.json into data/ instead.
 
@@ -79,11 +81,11 @@ The seed is idempotent for v1 restaurant/dish IDs. Do not use the seed to mutate
 
 | Requirement | Day 1 status |
 |---|---|
-| M1 | Backend signup/login, profile creation/read, Argon2 password hashing, hashed token expiry, fresh eval users and carts. Profile edits, frontend auth, abuse protection and order/cart service isolation pending. |
-| M2 | 120 restaurants and 3,000 dishes imported; authenticated raw structured menu endpoint. Search, ETA, mutations, checkout, lifecycle pending. |
+| M1 | Signup/login/logout, profile create/read/update, Argon2, hashed bearer tokens, isolated carts/orders. Frontend and deployment hardening pending. |
+| M2 | Filtered search, catalogue/menu, Haversine ETA, cart edits, preview/place, tracking and cancellation implemented. Simulator uses persisted timestamps; optional worker. |
 | M3 | Exact /api/eval/token implemented; all eight MCP tools and real client integration pending. |
 | M4 | Not implemented. |
-| M5 | Pure diet/allergen/closed restaurant eligibility policy and tests; injection-bearing descriptions excluded from menu API. No order/cart mutation routes yet, so enforcement through those routes is pending. |
+| M5 | Diet, allergen, city, restaurant availability, persisted explicit caps and two-stage budget/high-value checkout enforced by services. Raw descriptions excluded. Agent-side human yes gate and injection testing remain. |
 | M6 | Dataset audit and backend tests only. No LLM intent evaluation, success rate, tool counts, latency or cost claimed. |
 | G1–G3 and bonus | Planned, not implemented. |
 
@@ -96,7 +98,7 @@ The seed is idempotent for v1 restaurant/dish IDs. Do not use the seed to mutate
 - Dataset is_open is an authoritative snapshot. Decide whether/how to evaluate open_hours (including overnight ranges) separately without making automated tests time-dependent.
 - Store exact rupee values internally in integer paise. Current Day 1 endpoint returns rupees.
 - Never send the dataset's raw description field to a model; use typed, allow-listed fields.
-- Before deployment add security hardening (login/eval throttling, HTTPS, appropriate CORS and token transport), profile edit validation and cart/order ownership enforcement.
+- Before deployment add security hardening (login/eval throttling, HTTPS, appropriate CORS and token transport). Test PostgreSQL concurrency and verify end-to-end MCP/agent ownership enforcement.
 
 ## Evaluation results
 
@@ -107,6 +109,8 @@ Day 1 is a unit/integration test suite, not the 25+ sample-intent end-to-end eva
 | Date | AI assistance | User review |
 |---|---|---|
 | 21 Dec 2026 | ChatGPT inspected the supplied dataset, proposed the architecture, generated Day 1 Python scaffold, migration, importer and tests/documentation. | Review each file, reproduce the tests, write notes in your own words and record changes you make. |
+
+| 22 Dec 2026 | ChatGPT implemented Day 2 typed commerce services, checkout confirmation, simulator, incremental migration and tests. | Review, reproduce tests and document your own changes. |
 
 Keep the log up to date. Do not claim to have written or verified work you have not personally reviewed.
 
@@ -139,3 +143,27 @@ Review git status before committing. The .env, DB, dataset JSON and virtual envi
 - PostgreSQL migration SQL generated offline (not applied to a live PostgreSQL server).
 - Pytest: **14 passed, 2 third-party deprecation warnings**, 9.75 s in the development environment. This timing is test-suite runtime, not agent latency.
 - Local Uvicorn HTTP smoke test: health, eval token, authenticated profile and R001 menu all returned HTTP 200.
+
+
+## Day 2 API reference
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | /api/catalog/search | Safe matched dishes, filters and ETA |
+| GET | /api/cart | View user's cart |
+| POST | /api/cart/items | Add, set, remove, swap or clear |
+| POST | /api/orders/preview | Expiring confirmation for exact cart |
+| POST | /api/orders/place | Confirm; may require second approval |
+| GET | /api/orders/{order_id} | Persisted simulated status |
+| POST | /api/orders/{order_id}/cancel | Cancel early stage order |
+| PUT | /api/profile | Update preferences (invalidates confirmations) |
+| POST | /api/auth/logout | Revoke current token |
+
+Pricing: no invented delivery fees/taxes in the competition simulation, total is sum of dish prices times quantity. ETA is prep plus estimated travel. Explicit request caps stay in a cart until clear/checkout. Search defaults to profile budget unless an explicit request total is provided. Budget is a preference in the cart; exceeding the profile default or ₹2,000 requires a second approval. The server cannot independently ascertain consent from an external MCP client; Genie must gate placement on user consent. The simulator advances within 45 seconds for demos; optionally run `python -m scripts.simulate_orders`.
+
+### Verification performed on 22 Dec 2026
+
+- Existing SQLite Day 1 database migrated to revision f2386ab019cd. Alembic schema check: no new upgrade operations.
+- Original and new backend pytest suite: **32 passed, 2 third-party deprecation warnings** in 23.22 seconds. Includes concurrent duplicate confirmation rejection on SQLite, hard budget persistence, allergen/diet/closed traps, profile edits, simulation and cross-user access.
+- Local HTTP-style TestClient smoke test: filtered search produced real D2114 (₹272, 20 min estimated), cart add/preview/place returned successful responses.
+- This is not M6: no LLM agent, no end-to-end sample-intent metrics, no live PostgreSQL or MCP client test yet.

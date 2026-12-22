@@ -5,9 +5,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Cart, Profile, User
+from ..models import AuthToken, Cart, Profile, User
 from ..schemas import CITY_CENTERS, Credentials, ProfileInput, ProfileOutput, SignupInput, TokenOutput
-from ..security import DUMMY_HASH, current_user, issue_token, password_hasher, unauthorized
+from ..commerce_schemas import ProfileUpdateOutput
+from ..services.commerce import lock_cart, clear_cart, cart_summary
+from ..security import DUMMY_HASH, bearer, current_user, hash_token, issue_token, password_hasher, unauthorized
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -73,3 +75,29 @@ def get_profile(user: User = Depends(current_user), db: Session = Depends(get_db
         location_source=profile.location_source, diet=profile.diet,
         allergens=profile.allergens, budget=profile.budget_paise // 100,
     )
+
+
+@router.put("/profile", response_model=ProfileUpdateOutput)
+def update_profile(body: ProfileInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not user.is_eval and not body.address.strip():
+        raise HTTPException(422, "Delivery address is required")
+    cart = lock_cart(db, user.id)
+    profile = db.get(Profile, user.id, populate_existing=True)
+    for key, value in profile_values(body).items():
+        setattr(profile, key, value)
+    profile.version += 1
+    summary = cart_summary(db, cart, profile)
+    cleared = bool(summary.violations)
+    if cleared:
+        clear_cart(db, cart)
+    db.commit()
+    return ProfileUpdateOutput(**get_profile(user, db).model_dump(), cart_cleared=cleared)
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(credentials=Depends(bearer),
+           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    record = db.get(AuthToken, hash_token(credentials.credentials))
+    if record:
+        db.delete(record)
+        db.commit()
