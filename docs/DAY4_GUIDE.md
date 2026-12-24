@@ -33,7 +33,7 @@ Create a Gemini API key in Google AI Studio (https://aistudio.google.com/apikey)
 ```dotenv
 GENIE_API_KEY=replace_with_your_private_key
 GENIE_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
-GENIE_MODEL=gemini-2.5-flash
+GENIE_MODEL=gemini-3.5-flash-lite
 ```
 
 This uses the OpenAI-compatible Gemini chat completion endpoint, documented at https://ai.google.dev/gemini-api/docs/openai. Choose a currently available function-calling model for your key and quota; the model is configurable. Alternatively configure an OpenAI-compatible provider with its URL, key and model. Never commit the key. Restart Uvicorn and sign in/refresh. The mode label should say AI, rather than Demo. Test a few requests yourself. Model errors are surfaced; the app will not silently pretend to have called an LLM.

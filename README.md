@@ -1,6 +1,6 @@
-# Twiggy Genie — Day 4 agent and ordering web app
+# Twiggy Genie — Day 5 evaluation and deployment candidate
 
-India AI Open · Round 2 · AI Engineer (Build). This is an in-progress starter, **not yet a submission-ready solution**. The user must review and understand the code.
+India AI Open · Round 2 · AI Engineer (Build). This is an in-progress starter, **deployment and live LLM evaluation require verification before submission**. The user must review and understand the code.
 
 ## Setup
 
@@ -89,14 +89,14 @@ The seed is idempotent for v1 restaurant/dish IDs. Do not use the seed to mutate
 
 ## Feature status
 
-| Requirement | Day 4 status |
+| Requirement | Day 5 status |
 |---|---|
 | M1 | Signup/login/logout, profile create/read/update, Argon2, hashed bearer tokens, isolated carts/orders. Responsive web authentication and profile UI implemented; deployment hardening pending. |
 | M2 | Filtered search, catalogue/menu, Haversine ETA, cart edits, preview/place, tracking and cancellation implemented. Simulator uses persisted timestamps; optional worker. |
 | M3 | Exact /api/eval/token and /mcp with official MCP SDK Streamable HTTP. Eight typed tools, per-request bearer authentication and official SDK client tests; public deployment remains pending. |
 | M4 | Genie chat calls real MCP tools; multi-turn cart edits, clarification, preview and explicit yes gate. Configurable LLM with labeled no-key demo; actual external model validation pending. |
 | M5 | Diet, allergen, city, restaurant availability, persisted explicit caps and two-stage budget/high-value checkout enforced by services. Raw descriptions excluded. Host-side yes gate implemented; model never receives the placement capability or confirmation ID. |
-| M6 | Dataset audit and backend tests only. No LLM intent evaluation, success rate, tool counts, latency or cost claimed. |
+| M6 | Reproducible HTTP/SSE sample-intent runner (40 official cases plus 3 supplemental). Local demo baseline measured; run actual LLM and commit generated report. |
 | G1 | SSE chat and tool trace, text chunking after provider reply. |
 | G2 | Conversation memory only; past-order preferences not implemented. |
 | G3 | Live order progress via polling; SSE/WebSocket tracking not implemented. |
@@ -105,17 +105,17 @@ The seed is idempotent for v1 restaurant/dish IDs. Do not use the seed to mutate
 ## Quality and production notes
 
 - Never put tokens, passwords, database URLs or LLM keys in Git, browser logs, chat traces or public files.
-- Public /api/eval/token is required; before deployment add suitable rate limiting and expiration/cleanup of disposable eval users, without breaking evaluator access.
+- Public /api/eval/token is required; an optional single-worker rate limiter is implemented. Disposable-user retention/cleanup remains a production follow-up.
 - The catalogue is synthetic, and allergen flags are not a guarantee of real-world safety or cross-contamination.
 - Address coordinates come from caller-provided values, otherwise a deterministic city-center fallback flagged as approximate. Address geocoding/selection is pending.
 - Dataset is_open is an authoritative snapshot. Decide whether/how to evaluate open_hours (including overnight ranges) separately without making automated tests time-dependent.
 - Store exact rupee values internally in integer paise. Current Day 1 endpoint returns rupees.
 - Never send the dataset's raw description field to a model; use typed, allow-listed fields.
-- Before deployment add security hardening (login/eval throttling, HTTPS, appropriate CORS and token transport). Test PostgreSQL concurrency and verify end-to-end MCP/agent ownership enforcement.
+- Deployment enables the local login/eval/chat throttle and uses public HTTPS with same-origin web requests. Test live PostgreSQL concurrency and verify end-to-end MCP/agent ownership enforcement before submission.
 
 ## Evaluation results
 
-Days 1–4 provide unit/integration tests, not the 25+ sample-intent end-to-end evaluation required by M6. Honest M6 metrics are currently **not available**. See docs/DATASET_AUDIT.md for actual input data and ARCHITECTURE.md for the upcoming evaluation plan.
+The Day 5 runner evaluates the production chat/MCP path and includes independent persisted cart/order verification. See the Day 5 verification below.
 
 ## AI usage log
 
@@ -128,6 +128,8 @@ Days 1–4 provide unit/integration tests, not the 25+ sample-intent end-to-end 
 | 23 Dec 2026 | ChatGPT generated official MCP SDK adapter, shared token verifier, real TCP client tests and smoke client; diagnosed a local proxy configuration failure. | Run the smoke client/Inspector yourself and explain the adapter, authentication and settings. |
 
 | 24 Dec 2026 | ChatGPT built the Genie MCP client, optional LLM adapter, confirmation orchestration, SSE endpoint, responsive web app and integration tests. | Review code, test with your own provider key and document any adjustments. |
+
+| 24 Dec 2026 (Day 5) | ChatGPT implemented the reproducible evaluator, deployment bootstrap/Blueprint, throttles, order history checks and documentation; ran local demo evaluation and integration tests. | Run actual Gemini evaluation, deploy personally, verify live link, inspect failures and record your own changes. |
 
 Keep the log up to date. Do not claim to have written or verified work you have not personally reviewed.
 
@@ -154,6 +156,7 @@ Review git status before committing. The .env, DB, dataset JSON and virtual envi
 - docs/DAY2_GUIDE.md — commerce and confirmation flow.
 - docs/DAY3_GUIDE.md — official MCP SDK and real-client walkthrough.
 - docs/DAY4_GUIDE.md — agent, responsive web app and setup.
+- docs/DAY5_GUIDE.md — evaluation, deployment, submission and walkthrough.
 - docs/DATASET_AUDIT.md — measured dataset findings.
 
 ### Verification performed on 21 Dec 2026
@@ -208,3 +211,21 @@ Genie uses the same real Streamable HTTP MCP server as external clients, not dup
 - Actual local browser: demo login, search/cart preview of ₹272, explicit yes, simulated order PLACED; 390px mobile viewport with no horizontal overflow; no browser JavaScript errors observed.
 - Mock LLM tool-calling integration tested against real MCP. No external provider call made because no API key was supplied.
 - M6 sample-intent evaluation metrics, deployment, real PostgreSQL validation, and live LLM validation remain pending. These test counts are not task success or provider latency/cost metrics.
+
+## Day 5: repeatable evaluation and deployment
+
+Read [Day 5 instructions](docs/DAY5_GUIDE.md). The deployment target is one Render Python web service with a persistent Neon PostgreSQL database. The Blueprint defaults to free compute for user choice; it sleeps on idle, so choose an always-on plan/host if required and verify it. The cloud build downloads the official archive, verifies checksum, applies migrations, fills an empty catalogue using bulk inserts and starts one worker. The actual public URL and PostgreSQL connection must be verified by the deployer.
+
+```bash
+# after starting the real LLM-enabled server:
+PYTHONPATH=backend python -m scripts.evaluate --url http://127.0.0.1:8000 --mode llm --delay 6 --input-usd-per-million 0.30 --output-usd-per-million 2.50 --update-readme
+```
+
+These rates are published standard paid text rates for Gemini 3.5 Flash-Lite on 24 Dec 2026; check the model and actual tier. For a confirmed free-tier run pass 0 for both, or omit rates to report cost unavailable. The report shows actual usage and an estimated cost, not a bill. No external provider key is bundled.
+
+<!-- LLM_EVAL_START -->
+Actual 25+ case LLM evaluation: **pending**. Running the above command will generate evals/RESULTS.md and replace this block with measured results.
+<!-- LLM_EVAL_END -->
+
+Day 5 local demo baseline (24 Dec 2026): **34/40 tasks (85%), 0 observed constraint violations, 3.42 average MCP tool calls, 502 ms mean end-to-end latency, $0 model cost** (no provider calls); 3/3 supplemental traps passed. See [DEMO_RESULTS.md](evals/DEMO_RESULTS.md) for every case and its result. Final local verification: 44 pytest tests passed (3 dependency warnings, 15.40 s); official MCP SDK smoke passed on a migrated, bulk-seeded local SQLite database. The baseline is not actual LLM task success. The new independent GET /api/orders endpoint is per-user and used to check persistence. Public onboarding and chat endpoints can be throttled by enabling PUBLIC_RATE_LIMITS=1, with single-worker in-memory buckets. Remaining limitations include provider quota, process-local conversation state, no distributed throttling and no verified production deployment.
+

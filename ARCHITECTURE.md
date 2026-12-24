@@ -1,6 +1,6 @@
 # Twiggy Genie architecture
 
-**Status: Day 4 Genie agent and responsive frontend implemented and tested locally; deployment and M6 evaluations pending.**
+**Status: Day 5 deployment configuration and reproducible evaluation runner implemented; live PostgreSQL deployment and actual LLM eval pending user verification.**
 
 ## System diagram
 
@@ -124,7 +124,7 @@ PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED. Permit cancell
 
 Data entered by a restaurant is untrusted. Preserve source descriptions at rest for reproducibility but omit them from the agent-facing DTO. No prompt or tool result is privileged simply because it came from the catalogue. Later use explicit structured schema allowlists for names/cuisine/ratings and tool results, handle refusal, and constrain dangerous actions in service code.
 
-## Evals (M6 planned)
+## Evals (M6 implemented runner)
 
 Run at least 25 (prefer all 40) intents in fresh eval user sessions on the same agent and MCP path as production. Use intent profile, then user message, capture structured tool calls/cart snapshots/orders. Verify expectations deterministically where possible. Use controlled user replies for clarification and confirmation tests. Record per-intent results (including skipped/failed tasks), constraint violations, actual tool counts, wall-clock latency, billed token counts and cost computed from documented provider rates. Do not claim a 100% success rate for simply emitting a refusal on feasible orders, or for missing metrics. Include cases with wrong restaurant name and contradictory budget/quantity; document failure/fix.
 
@@ -144,3 +144,20 @@ The single-origin app serves the responsive web UI and authenticated POST /api/c
 The agent opens a real MCP client session over HTTP each turn, using the authenticated user's bearer. The model receives bounded conversation context, selected profile fields, tool schemas and sanitized structured tool results, not the bearer, address or confirmation ID. The model has no place_order capability. The host gate recognizes a separate explicit yes and redeems the stored preview through MCP. A changed cart or profile invalidates the backend confirmation; a high-value confirmation challenge requires another user reply. User conversations and locks are process-local, expire and are capacity-bounded. A restart loses conversational context but not database carts/orders. Use one worker until a shared session store is added.
 
 Native provider token streaming, persisted conversation memory, server-pushed order events, production deployment and sample-intent metrics remain future work.
+
+## Day 5 deployment and verification
+
+```mermaid
+flowchart LR
+    Browser[Public browser] --> Service[Render HTTPS / FastAPI one worker]
+    Client[External MCP client] --> Service
+    Service --> Database[(Neon PostgreSQL)]
+    Service --> Model[Gemini tool-calling API]
+    Service --> Loopback[Loopback MCP HTTP]
+    Loopback --> Service
+    Eval[Eval CLI] --> Service
+```
+
+Render environment variables supply private database DSN and provider key. PUBLIC_BASE_URL comes from the deployed HTTPS origin; MCP_INTERNAL_URL uses loopback and the real PORT. Bootstrap runs Alembic and inserts the verified catalogue in bulk only if empty, otherwise verifies expected counts. The health endpoint rejects a partial seed. Use direct PostgreSQL DSN for the startup migration in this single-worker architecture. Rate limits are bounded process-local buckets by client address for sensitive public POST endpoints, and must be replaced by a distributed solution if scaling. Auth tokens remain hashed in DB; raw secrets are not written to evaluation logs.
+
+The evaluator uses actual HTTP, not a mock or a direct service shortcut. Each case gets its own user and checks emitted structured events plus independent GET /api/cart, GET /api/orders and tracking responses. Official cases and actual-catalogue supplemental traps are separately aggregated. Task success failures (including impossible corpus requests) are reported independently of safety violations. Usage coverage is explicit: missing provider usage or price inputs yields unavailable cost rather than an invented number. Live model validation and cloud deployment are not claimed by the local demo run.

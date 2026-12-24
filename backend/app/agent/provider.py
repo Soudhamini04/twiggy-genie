@@ -11,7 +11,7 @@ class ChatProvider:
     def __init__(self):
         self.key = os.getenv("GENIE_API_KEY") or os.getenv("GEMINI_API_KEY")
         self.base = os.getenv("GENIE_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai").rstrip("/")
-        self.model = os.getenv("GENIE_MODEL", "gemini-2.5-flash")
+        self.model = os.getenv("GENIE_MODEL", "gemini-3.5-flash-lite")
         self.enabled = bool(self.key)
 
     async def complete(self, messages, tools):

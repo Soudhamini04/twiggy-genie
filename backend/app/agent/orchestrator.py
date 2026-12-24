@@ -43,6 +43,7 @@ class Conversation:
     history: list = field(default_factory=list)
     restrictions: dict = field(default_factory=dict)
     pending: dict | None = None
+    pending_ready: float = 0.0
     last_order: str | None = None
     last_seen: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -71,9 +72,10 @@ class Agent:
         return state
 
     async def turn(self, user_id, profile, token, message, emit):
+        received=time.monotonic()
         state=self.state(user_id)
         async with state.lock:
-            metrics={"tool_calls":0,"prompt_tokens":0,"completion_tokens":0,"mode":"llm" if self.provider.enabled else "demo"}
+            metrics={"tool_calls":0,"prompt_tokens":0,"completion_tokens":0,"provider_calls":0,"usage_missing":0,"mode":"llm" if self.provider.enabled else "demo"}
             async def send(text):
                 # SSE text deltas are emitted in small chunks; model result is already checked.
                 for chunk in re.findall(r"\S+\s*|\s+",text):
@@ -114,6 +116,7 @@ class Agent:
 
                 async def show_preview(result, second=False):
                     state.pending=result
+                    state.pending_ready=time.monotonic()
                     cart=result["cart"]
                     await emit("confirmation",{"required":True,"second":second,"total":cart["total"],
                                                "expires_at":result["expires_at"],
@@ -152,7 +155,10 @@ class Agent:
 
                 # Explicit confirmation is a host-side state transition. LLM never sees place_order.
                 if affirmative(message):
-                    reply=await confirm_pending() if state.pending else "There is no active checkout preview to confirm. What would you like to order?"
+                    if state.pending and received < state.pending_ready:
+                        reply="Please review the new preview and reply yes again."
+                    else:
+                        reply=await confirm_pending() if state.pending else "There is no active checkout preview to confirm. What would you like to order?"
                     await send(reply); await emit("metrics",metrics); return
                 if state.pending:
                     state.pending=None
@@ -220,6 +226,8 @@ class Agent:
                             await call("add_to_cart",{"dish_id":cart["items"][0]["id"],"operation":"set","quantity":quantity(t,2)})
                             reply=await preview()
                         else: reply="Which item should I change the quantity of?"
+                    elif is_ambiguous(message) and not state.history:
+                        reply="What are you craving — something spicy, a light meal, biryani, or dessert?"
                     elif self.provider.enabled:
                         reply=await self.llm_plan(session,call,preview,state,profile,message,metrics)
                     else:
@@ -263,6 +271,9 @@ class Agent:
         matches=[d for r in result["restaurants"] for d in r["dishes"]]
         if not matches:
             if "from " in t: return "I couldn't find that restaurant by its stated name in your city. Which restaurant or cuisine would you like instead?"
+            named=args.get("query")
+            if named:
+                return f"I couldn't find {named} matching your constraints in {profile['city']}. Would you like a compatible alternative?"
             return "I couldn't find a dish matching all those constraints. Would you like another cuisine or a different budget/ETA?"
         dish=matches[0]
         if re.search(r"\b(?:suggest|show me|recommend|what can i)\b",t) and "order" not in t:
@@ -282,7 +293,14 @@ class Agent:
         messages+=state.history[-12:]+[{"role":"user","content":message}]
         changed=False
         for _ in range(6):
-            response,usage=await self.provider.complete(messages,tools)
+            metrics["provider_calls"]+=1
+            try:
+                response,usage=await self.provider.complete(messages,tools)
+            except ProviderError:
+                metrics["usage_missing"]+=1
+                raise
+            if "prompt_tokens" not in usage or "completion_tokens" not in usage:
+                metrics["usage_missing"]+=1
             metrics["prompt_tokens"]+=int(usage.get("prompt_tokens",0) or 0)
             metrics["completion_tokens"]+=int(usage.get("completion_tokens",0) or 0)
             calls=response.get("tool_calls") or []

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .api import auth, catalog, commerce, chat
 from .agent.orchestrator import Agent
+from .rate_limit import RateLimits
 from .services.commerce import CommerceError
 from .db import get_db, SessionLocal
 from .models import Dish, Restaurant
@@ -26,8 +27,11 @@ def create_app(session_factory=SessionLocal, *, mcp_url=None, provider=None):
         async with mcp.session_manager.run():
             yield
 
-    app = FastAPI(title="Twiggy Genie Commerce API", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="Twiggy Genie Commerce API", version="0.5.0", lifespan=lifespan)
     app.state.agent = Agent(mcp_url or os.getenv("MCP_INTERNAL_URL", f"http://127.0.0.1:{os.getenv('PORT', '8000')}/mcp"), provider)
+    if os.getenv("PUBLIC_RATE_LIMITS") == "1":
+        limits = RateLimits()
+        app.middleware("http")(limits.middleware)
     app.include_router(auth.router)
     app.include_router(catalog.router)
     app.include_router(commerce.router)

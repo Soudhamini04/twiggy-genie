@@ -2,7 +2,7 @@
 import json
 from collections import Counter
 from pathlib import Path
-from sqlalchemy import select, func
+from sqlalchemy import select, func, insert
 
 from app.db import SessionLocal
 from app.models import Restaurant, Dish
@@ -27,6 +27,14 @@ def read_catalogue():
 
 def seed(db):
     restaurants, dishes = read_catalogue()
+    # Bulk insert on an empty database to avoid thousands of remote round trips.
+    if (db.scalar(select(func.count()).select_from(Restaurant)) == 0 and
+            db.scalar(select(func.count()).select_from(Dish)) == 0):
+        db.execute(insert(Restaurant), restaurants)
+        db.execute(insert(Dish), [{**{k:v for k,v in row.items() if k != "price"},
+                                  "price_paise":row["price"] * 100} for row in dishes])
+        db.commit()
+        return
     for row in restaurants:
         db.merge(Restaurant(**row))
     db.flush()  # Parents must exist before inserting dishes.

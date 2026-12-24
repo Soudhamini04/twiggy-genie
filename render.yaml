@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: python
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt && PYTHONPATH=backend python -m scripts.download_dataset
+    startCommand: bash deploy/start.sh
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.12"
+      - key: DATABASE_URL
+        sync: false
+      - key: GENIE_API_KEY
+        sync: false
+      - key: GENIE_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
+      - key: GENIE_MODEL
+        sync: false
+      - key: PUBLIC_RATE_LIMITS
+        value: "1"
