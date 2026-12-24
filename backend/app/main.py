@@ -1,18 +1,22 @@
 """FastAPI REST and remote official MCP on a single HTTP origin."""
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
+import os
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
-from .api import auth, catalog, commerce
+from .api import auth, catalog, commerce, chat
+from .agent.orchestrator import Agent
 from .services.commerce import CommerceError
 from .db import get_db, SessionLocal
 from .models import Dish, Restaurant
 from .mcp_tools.server import create_mcp
 
 
-def create_app(session_factory=SessionLocal):
+def create_app(session_factory=SessionLocal, *, mcp_url=None, provider=None):
     mcp = create_mcp(session_factory)
     mcp_http = mcp.streamable_http_app()
 
@@ -22,10 +26,12 @@ def create_app(session_factory=SessionLocal):
         async with mcp.session_manager.run():
             yield
 
-    app = FastAPI(title="Twiggy Genie Commerce API", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="Twiggy Genie Commerce API", version="0.4.0", lifespan=lifespan)
+    app.state.agent = Agent(mcp_url or os.getenv("MCP_INTERNAL_URL", f"http://127.0.0.1:{os.getenv('PORT', '8000')}/mcp"), provider)
     app.include_router(auth.router)
     app.include_router(catalog.router)
     app.include_router(commerce.router)
+    app.include_router(chat.router)
 
     if session_factory is not SessionLocal:
         def scoped_db():
@@ -46,6 +52,14 @@ def create_app(session_factory=SessionLocal):
         if (restaurants, dishes) != (120, 3000):
             raise HTTPException(503, "Catalogue not fully seeded; run the seed command")
         return {"status": "ok", "restaurants": restaurants, "dishes": dishes}
+
+    frontend = Path(__file__).resolve().parents[2] / "frontend"
+    app.mount("/assets", StaticFiles(directory=frontend / "assets"), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    def web():
+        return FileResponse(frontend / "index.html", headers={"Cache-Control": "no-cache",
+            "Content-Security-Policy": "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'self'; frame-ancestors 'none'"})
 
     # Register after REST routes. SDK serves the exact path /mcp, no redirect.
     app.mount("/", mcp_http, name="mcp")

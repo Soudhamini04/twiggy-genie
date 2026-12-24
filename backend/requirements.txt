@@ -7,3 +7,4 @@ pydantic>=2.10,<3
 pwdlib[argon2]>=0.2,<1
 python-dotenv>=1.0,<2
 mcp==1.29.0
+httpx>=0.28,<1

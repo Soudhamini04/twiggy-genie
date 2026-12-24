@@ -1,10 +1,10 @@
-# Twiggy Genie — Day 3 authenticated MCP backend
+# Twiggy Genie — Day 4 agent and ordering web app
 
 India AI Open · Round 2 · AI Engineer (Build). This is an in-progress starter, **not yet a submission-ready solution**. The user must review and understand the code.
 
 ## Setup
 
-Requirements: Python 3.11+ (tested on 3.12), Git, internet to download the official v1 dataset and install packages. Node is only required on the frontend day.
+Requirements: Python 3.11+ (tested on 3.12), Git, internet to download the official v1 dataset and install packages. No Node installation is needed; FastAPI serves the web frontend.
 
 From the project root (Linux/macOS/Git Bash):
 
@@ -24,7 +24,7 @@ python -m uvicorn app.main:app --reload --port 8000
 
 Windows PowerShell: use `py -m venv .venv`, `.\.venv\Scripts\Activate.ps1`, `Copy-Item .env.example .env`, and `$env:PYTHONPATH = "backend"`. Remaining commands are identical.
 
-Visit http://127.0.0.1:8000/docs for interactive OpenAPI docs, and http://127.0.0.1:8000/api/health for catalogue counts.
+Visit http://127.0.0.1:8000/ for the Genie web app, http://127.0.0.1:8000/docs for interactive OpenAPI docs, and http://127.0.0.1:8000/api/health for catalogue counts.
 
 For an existing Day 1 project, apply the new migration with the same upgrade command; no reseed is required. See docs/DAY2_GUIDE.md for the endpoint walkthrough.
 
@@ -89,15 +89,18 @@ The seed is idempotent for v1 restaurant/dish IDs. Do not use the seed to mutate
 
 ## Feature status
 
-| Requirement | Day 1 status |
+| Requirement | Day 4 status |
 |---|---|
-| M1 | Signup/login/logout, profile create/read/update, Argon2, hashed bearer tokens, isolated carts/orders. Frontend and deployment hardening pending. |
+| M1 | Signup/login/logout, profile create/read/update, Argon2, hashed bearer tokens, isolated carts/orders. Responsive web authentication and profile UI implemented; deployment hardening pending. |
 | M2 | Filtered search, catalogue/menu, Haversine ETA, cart edits, preview/place, tracking and cancellation implemented. Simulator uses persisted timestamps; optional worker. |
 | M3 | Exact /api/eval/token and /mcp with official MCP SDK Streamable HTTP. Eight typed tools, per-request bearer authentication and official SDK client tests; public deployment remains pending. |
-| M4 | Not implemented. |
-| M5 | Diet, allergen, city, restaurant availability, persisted explicit caps and two-stage budget/high-value checkout enforced by services. Raw descriptions excluded. Agent-side human yes gate and injection testing remain. |
+| M4 | Genie chat calls real MCP tools; multi-turn cart edits, clarification, preview and explicit yes gate. Configurable LLM with labeled no-key demo; actual external model validation pending. |
+| M5 | Diet, allergen, city, restaurant availability, persisted explicit caps and two-stage budget/high-value checkout enforced by services. Raw descriptions excluded. Host-side yes gate implemented; model never receives the placement capability or confirmation ID. |
 | M6 | Dataset audit and backend tests only. No LLM intent evaluation, success rate, tool counts, latency or cost claimed. |
-| G1–G3 and bonus | Planned, not implemented. |
+| G1 | SSE chat and tool trace, text chunking after provider reply. |
+| G2 | Conversation memory only; past-order preferences not implemented. |
+| G3 | Live order progress via polling; SSE/WebSocket tracking not implemented. |
+| Bonus | Not implemented. |
 
 ## Quality and production notes
 
@@ -112,7 +115,7 @@ The seed is idempotent for v1 restaurant/dish IDs. Do not use the seed to mutate
 
 ## Evaluation results
 
-Day 1 is a unit/integration test suite, not the 25+ sample-intent end-to-end evaluation required by M6. Honest M6 metrics are currently **not available**. See docs/DATASET_AUDIT.md for actual input data and ARCHITECTURE.md for the upcoming evaluation plan.
+Days 1–4 provide unit/integration tests, not the 25+ sample-intent end-to-end evaluation required by M6. Honest M6 metrics are currently **not available**. See docs/DATASET_AUDIT.md for actual input data and ARCHITECTURE.md for the upcoming evaluation plan.
 
 ## AI usage log
 
@@ -123,6 +126,8 @@ Day 1 is a unit/integration test suite, not the 25+ sample-intent end-to-end eva
 | 22 Dec 2026 | ChatGPT implemented Day 2 typed commerce services, checkout confirmation, simulator, incremental migration and tests. | Review, reproduce tests and document your own changes. |
 
 | 23 Dec 2026 | ChatGPT generated official MCP SDK adapter, shared token verifier, real TCP client tests and smoke client; diagnosed a local proxy configuration failure. | Run the smoke client/Inspector yourself and explain the adapter, authentication and settings. |
+
+| 24 Dec 2026 | ChatGPT built the Genie MCP client, optional LLM adapter, confirmation orchestration, SSE endpoint, responsive web app and integration tests. | Review code, test with your own provider key and document any adjustments. |
 
 Keep the log up to date. Do not claim to have written or verified work you have not personally reviewed.
 
@@ -148,6 +153,7 @@ Review git status before committing. The .env, DB, dataset JSON and virtual envi
 - docs/DAY1_GUIDE.md — walkthrough of the code and practice tasks.
 - docs/DAY2_GUIDE.md — commerce and confirmation flow.
 - docs/DAY3_GUIDE.md — official MCP SDK and real-client walkthrough.
+- docs/DAY4_GUIDE.md — agent, responsive web app and setup.
 - docs/DATASET_AUDIT.md — measured dataset findings.
 
 ### Verification performed on 21 Dec 2026
@@ -189,3 +195,16 @@ Pricing: no invented delivery fees/taxes in the competition simulation, total is
 - Official MCP Inspector CLI: tools/list returned exit 0; all eight tool names and input/output schemas verified.
 - Confirmed absent/invalid/expired tokens and unexpected Host header rejected; cross-user tool calls rejected.
 - Hosted URL, PostgreSQL, agent, end-to-end M6 intent metrics and browser/chat UI remain pending.
+
+## Day 4: run Genie
+
+Open http://127.0.0.1:8000/ after starting Uvicorn. Use the disposable demo login or sign up. No API key is needed for the labeled deterministic demo. To enable actual LLM tool calling, set GENIE_API_KEY, GENIE_BASE_URL and GENIE_MODEL in the private .env; restart the server. See [Day 4 guide](docs/DAY4_GUIDE.md) and [provider documentation](https://ai.google.dev/gemini-api/docs/openai).
+
+Genie uses the same real Streamable HTTP MCP server as external clients, not duplicated commerce logic. Its SSE endpoint requires user authentication. Tool events stream as calls execute; reply text is chunked after the provider completes. The host—not the LLM—controls placement and stores the pending confirmation. Conversations are in-process (30-minute expiry, bounded capacity); run one worker for now. If hosting on a different port, set PORT or MCP_INTERNAL_URL appropriately and ensure the SDK Host allowlist covers the internal MCP origin.
+
+### Verification performed on 24 Dec 2026
+
+- Full backend suite: **41 passed, 3 dependency warnings** (20.12 seconds).
+- Actual local browser: demo login, search/cart preview of ₹272, explicit yes, simulated order PLACED; 390px mobile viewport with no horizontal overflow; no browser JavaScript errors observed.
+- Mock LLM tool-calling integration tested against real MCP. No external provider call made because no API key was supplied.
+- M6 sample-intent evaluation metrics, deployment, real PostgreSQL validation, and live LLM validation remain pending. These test counts are not task success or provider latency/cost metrics.

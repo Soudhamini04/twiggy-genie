@@ -1,3 +1,5 @@
-# Frontend — planned
+# Genie web frontend
 
-Day 4: Next.js + TypeScript. Planned pages: signup/login, chat and live cart, profile and order history. Wait until the API/MCP contract is stable. This directory is a placeholder, not a frontend implementation.
+Responsive HTML, CSS and vanilla JavaScript, served by FastAPI at /. No Node build or additional frontend service. Same-origin REST and SSE simplify the setup. Start the backend as described in ../docs/DAY4_GUIDE.md.
+
+Includes authentication, disposable demo, preferences, chat, readable MCP activity, cart and secure preview, order progress through polling. The backend determines whether the available mode is Demo or LLM. All orders are simulated.

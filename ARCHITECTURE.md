@@ -1,26 +1,27 @@
 # Twiggy Genie architecture
 
-**Status: Day 3 authenticated remote MCP adapter implemented and tested locally; Genie and deployment planned.**
+**Status: Day 4 Genie agent and responsive frontend implemented and tested locally; deployment and M6 evaluations pending.**
 
 ## System diagram
 
 ```mermaid
 flowchart LR
-    User[Web user] --> UI[Next.js Genie chat and cart]
+    User[Web user] --> UI[HTML CSS JS chat and cart]
     UI --> Agent[Genie agent / streaming API]
     Agent --> MCP[MCP server /mcp]
+    Agent --> Model[Optional tool-calling LLM]
     External[Claude / Cursor / Inspector] --> MCP
     UI --> Auth[Auth and profile REST]
     Auth --> DB[(PostgreSQL / local SQLite)]
     MCP --> Services[Commerce services]
     Services --> Policy[Deterministic guardrails]
     Services --> DB
-    UI --> Events[Order event stream]
+    UI --> Events[Authenticated order polling]
     Events --> DB
     Simulator[Order status simulator] --> DB
 ```
 
-The agent calls the same MCP tools used by external clients; REST commands and tool wrappers share the commerce services. Auth/profile, catalogue search, carts, checkout and the persisted simulator exist. Official MCP Streamable HTTP is implemented; agent and event stream are planned.
+The agent calls the same MCP tools used by external clients; REST commands and tool wrappers share the commerce services. Auth/profile, catalogue search, carts, checkout and the persisted simulator exist. Official MCP Streamable HTTP and Genie chat are implemented; order progress is polled, not pushed.
 
 ## Data model
 
@@ -69,7 +70,7 @@ All columns and constraints are implemented in app/models.py and initial Alembic
 - Keep budget preference separate from explicit request ceiling. A request for a large group may legitimately exceed default budget; surface the cost and never silently override a stated hard ceiling. For explicit budget increases, require user acknowledgment.
 - Above 200000 paise (₹2,000) or the profile default budget, require a second distinct confirmation before creating an order. A threshold alone is not authorization.
 
-## Implemented backend confirmation flow (agent human assent still planned)
+## Implemented backend and Genie confirmation flow
 
 ```mermaid
 sequenceDiagram
@@ -96,7 +97,7 @@ sequenceDiagram
     C-->>A: order id/status
 ```
 
-The backend must enforce token expiry, cart/profile version plus canonical snapshot digest, ownership, single-use, current restaurant state, price, diet, allergens, quantity and high-value confirmation stage. Atomic transaction and a per-user cart write lock prevent simultaneous redemption; unique orders.confirmation_id is defense in depth. Live PostgreSQL concurrency is not yet tested. Re-read price/eligibility at placement. Any cart/profile or cost change invalidates old confirmation. Explicit user yes gating must be enforced by Genie conversation state; an external MCP tool host is responsible for presenting the preview and collecting human assent. The server can enforce the confirmation-token protocol but cannot independently infer a human said yes from a bearer-authenticated RPC alone. Never claim it can.
+The backend must enforce token expiry, cart/profile version plus canonical snapshot digest, ownership, single-use, current restaurant state, price, diet, allergens, quantity and high-value confirmation stage. Atomic transaction and a per-user cart write lock prevent simultaneous redemption; unique orders.confirmation_id is defense in depth. Live PostgreSQL concurrency is not yet tested. Re-read price/eligibility at placement. Any cart/profile or cost change invalidates old confirmation. Explicit user yes gating is enforced by Genie conversation state; an external MCP tool host is responsible for presenting the preview and collecting human assent. The server can enforce the confirmation-token protocol but cannot independently infer a human said yes from a bearer-authenticated RPC alone. Never claim it can.
 
 ## MCP tool contracts (implemented Day 3)
 
@@ -135,3 +136,11 @@ Run at least 25 (prefer all 40) intents in fresh eval user sessions on the same 
 - JSON allergy labels: easy seed and application-level intersection for small 3,000-dish data; large catalogues may prefer relational allergen tables or PostgreSQL GIN indexes.
 - City-center fallback avoids external geocoding requirement for eval endpoint, but is only an estimate for an unknown address.
 - Source dataset only provides synthetic allergen tags, not true cross-contamination risk. Never promise medical safety.
+
+## Day 4 agent and web design
+
+The single-origin app serves the responsive web UI and authenticated POST /api/chat/stream. It streams named SSE events via fetch; a tool trace is visible, and structured cart/preview events update the panel. Order status is polled every 3.5 seconds. FastAPI hosts static assets so deployment requires no separate frontend build. The optional provider uses OpenAI-compatible function calls; without a key, a labeled deterministic demo handles common requests.
+
+The agent opens a real MCP client session over HTTP each turn, using the authenticated user's bearer. The model receives bounded conversation context, selected profile fields, tool schemas and sanitized structured tool results, not the bearer, address or confirmation ID. The model has no place_order capability. The host gate recognizes a separate explicit yes and redeems the stored preview through MCP. A changed cart or profile invalidates the backend confirmation; a high-value confirmation challenge requires another user reply. User conversations and locks are process-local, expire and are capacity-bounded. A restart loses conversational context but not database carts/orders. Use one worker until a shared session store is added.
+
+Native provider token streaming, persisted conversation memory, server-pushed order events, production deployment and sample-intent metrics remain future work.
