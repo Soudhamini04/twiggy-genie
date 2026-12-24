@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 from app.db import Base, get_db, make_engine
-from app.main import app
+from app.main import create_app
 from scripts.seed import seed
 
 
@@ -28,12 +28,5 @@ def db(test_engine):
 @pytest.fixture
 def client(test_engine):
     factory = sessionmaker(bind=test_engine, expire_on_commit=False)
-
-    def override():
-        with factory() as session:
-            yield session
-
-    app.dependency_overrides[get_db] = override
-    with TestClient(app) as test_client:
+    with TestClient(create_app(factory)) as test_client:
         yield test_client
-    app.dependency_overrides.clear()

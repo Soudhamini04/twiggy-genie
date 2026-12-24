@@ -1,6 +1,6 @@
 # Twiggy Genie architecture
 
-**Status: Day 2 backend commerce implemented; MCP, Genie and deployment planned.**
+**Status: Day 3 authenticated remote MCP adapter implemented and tested locally; Genie and deployment planned.**
 
 ## System diagram
 
@@ -20,7 +20,7 @@ flowchart LR
     Simulator[Order status simulator] --> DB
 ```
 
-The agent calls the same MCP tools used by external clients; REST commands and tool wrappers share the commerce services. Auth/profile, catalogue search, carts, checkout and the persisted simulator exist. MCP, agent and event stream are planned.
+The agent calls the same MCP tools used by external clients; REST commands and tool wrappers share the commerce services. Auth/profile, catalogue search, carts, checkout and the persisted simulator exist. Official MCP Streamable HTTP is implemented; agent and event stream are planned.
 
 ## Data model
 
@@ -98,9 +98,9 @@ sequenceDiagram
 
 The backend must enforce token expiry, cart/profile version plus canonical snapshot digest, ownership, single-use, current restaurant state, price, diet, allergens, quantity and high-value confirmation stage. Atomic transaction and a per-user cart write lock prevent simultaneous redemption; unique orders.confirmation_id is defense in depth. Live PostgreSQL concurrency is not yet tested. Re-read price/eligibility at placement. Any cart/profile or cost change invalidates old confirmation. Explicit user yes gating must be enforced by Genie conversation state; an external MCP tool host is responsible for presenting the preview and collecting human assent. The server can enforce the confirmation-token protocol but cannot independently infer a human said yes from a bearer-authenticated RPC alone. Never claim it can.
 
-## Proposed MCP tool contracts (implement Day 3)
+## MCP tool contracts (implemented Day 3)
 
-Keep exact names and /mcp route. Schemas below are proposed, not yet exposed. Return typed structured results/errors. Derive user from Authorization bearer header, never input user_id. Support conventional aliases if test contract requires them.
+Keep exact names and /mcp route. The SDK now exposes typed schemas for these names; consult docs/DAY3_GUIDE.md for the exact current parameter types. Return typed structured results/errors. Derive user from Authorization bearer header, never input user_id. Support conventional aliases if test contract requires them.
 
 | Tool | Proposed inputs | Outputs |
 |---|---|---|
@@ -113,7 +113,7 @@ Keep exact names and /mcp route. Schemas below are proposed, not yet exposed. Re
 | track_order | order_id | status, ETA and event history |
 | cancel_order | order_id | status or denial if too late |
 
-Use official Streamable HTTP SDK. Verify initialize, tools/list and tools/call using MCP Inspector and a real token against live deployment. Do not use a fake REST stand-in.
+The official MCP Python SDK exposes stateless Streamable HTTP at /mcp, mounted on the same origin as REST. SDK middleware verifies each request by querying the shared token store, and tools revalidate credentials in their service session. Tests use an official ClientSession over a real TCP Uvicorn listener; MCP Inspector CLI was also tested locally with all eight schemas discovered; hosted validation remains pending. No OAuth discovery is implemented because the contest specifies test bearer tokens. PUBLIC_BASE_URL configures allowed Host/Origin for deployment.
 
 ## Simulator
 

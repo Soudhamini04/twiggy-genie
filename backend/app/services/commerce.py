@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from ..commerce_schemas import (
     SearchInput, SearchOutput, RestaurantMatch, DishMatch, CartMutation, CartOutput, CartLine,
+    SafeMenuOutput, MenuDish, Constraints,
 )
 from ..models import Cart, CartItem, Dish, Profile, Restaurant, utc_now
 from ..schemas import RestaurantOutput
@@ -232,3 +233,24 @@ def mutate_cart(db, user_id, body: CartMutation):
         raise CommerceError("cart_constraint", "Cart would violate ordering constraints", 422, summary.violations)
     db.commit()
     return summary
+
+
+def get_menu(db, user_id, restaurant_id, constraints: Constraints | None = None,
+             include_ineligible=False):
+    """Agent-facing menu: typed catalogue facts only; unsafe dishes hidden by default."""
+    profile = profile_for(db, user_id)
+    restaurant = db.get(Restaurant, restaurant_id)
+    if restaurant is None:
+        raise CommerceError("restaurant_not_found", "Restaurant not found", 404)
+    dishes = db.scalars(select(Dish).where(Dish.restaurant_id == restaurant_id).order_by(Dish.id)).all()
+    policy = merged_policy({}, constraints) if constraints else {}
+    output = []
+    for dish in dishes:
+        dto = dish_dto(dish, restaurant, profile)
+        reasons = rejection_reasons(profile, restaurant, dish) + policy_reasons(policy, dish, dto.eta_minutes)
+        if policy.get("max_total") is not None and dish.price_paise > policy["max_total"] * 100:
+            reasons.append("explicit_budget_exceeded")
+        if not reasons or include_ineligible:
+            output.append(MenuDish(**dto.model_dump(), eligible=not reasons, violations=sorted(set(reasons))))
+    return SafeMenuOutput(restaurant=restaurant_dto(restaurant), dishes=output,
+                          location_source=profile.location_source, total_dishes=len(dishes))

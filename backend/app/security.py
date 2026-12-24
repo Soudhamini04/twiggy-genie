@@ -35,19 +35,20 @@ def unauthorized():
                          headers={"WWW-Authenticate": "Bearer"})
 
 
+def find_user_by_token(db: Session, raw: str) -> User | None:
+    """Shared credential verifier for REST and MCP; never trust supplied user IDs."""
+    token = db.scalar(select(AuthToken).where(
+        AuthToken.token_hash == hash_token(raw),
+        AuthToken.expires_at > utc_now(),
+    ))
+    return db.get(User, token.user_id) if token else None
+
+
 def current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
 ) -> User:
-    if credentials is None:
-        raise unauthorized()
-    token = db.scalar(select(AuthToken).where(
-        AuthToken.token_hash == hash_token(credentials.credentials),
-        AuthToken.expires_at > utc_now(),
-    ))
-    if token is None:
-        raise unauthorized()
-    user = db.get(User, token.user_id)
+    user = find_user_by_token(db, credentials.credentials) if credentials else None
     if user is None:
         raise unauthorized()
     return user

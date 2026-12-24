@@ -135,3 +135,15 @@ class PlaceOutput(StrictModel):
 
 class ProfileUpdateOutput(ProfileOutput):
     cart_cleared: bool
+
+
+class MenuDish(DishMatch):
+    eligible: bool
+    violations: list[str]
+
+
+class SafeMenuOutput(StrictModel):
+    restaurant: RestaurantOutput
+    dishes: list[MenuDish]
+    location_source: Literal["provided", "city_center"]
+    total_dishes: int

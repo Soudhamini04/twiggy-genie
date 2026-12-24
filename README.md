@@ -1,4 +1,4 @@
-# Twiggy Genie — Day 2 commerce backend
+# Twiggy Genie — Day 3 authenticated MCP backend
 
 India AI Open · Round 2 · AI Engineer (Build). This is an in-progress starter, **not yet a submission-ready solution**. The user must review and understand the code.
 
@@ -49,7 +49,17 @@ curl http://127.0.0.1:8000/api/catalog/restaurants/R001/menu \
 
 Alternatively use Swagger UI: click Authorize, enter the token without adding the Bearer prefix, then try the protected routes.
 
-**MCP is not yet implemented**, so this token currently authenticates only REST routes; Day 3 must connect the same token verifier to /mcp.
+The same token authenticates the official Streamable HTTP MCP endpoint at `/mcp`. Send `Authorization: Bearer YOUR_TOKEN` on every request. Do not put tokens in Git or screenshots.
+
+Run the official SDK client (server must already be running):
+
+```bash
+python -m scripts.mcp_smoke --url http://127.0.0.1:8000 --demo-order
+```
+
+This creates a disposable eval account and a simulated order. Omit --demo-order for catalogue discovery only. See [Day 3 guide](docs/DAY3_GUIDE.md) for an MCP Inspector example, tool contracts and walkthrough notes.
+
+For hosted use, set `PUBLIC_BASE_URL` to your actual HTTPS origin for the SDK's allowed-host protection. This implements the required bearer workflow; no OAuth dynamic client registration is exposed.
 
 ## Local test login
 
@@ -83,7 +93,7 @@ The seed is idempotent for v1 restaurant/dish IDs. Do not use the seed to mutate
 |---|---|
 | M1 | Signup/login/logout, profile create/read/update, Argon2, hashed bearer tokens, isolated carts/orders. Frontend and deployment hardening pending. |
 | M2 | Filtered search, catalogue/menu, Haversine ETA, cart edits, preview/place, tracking and cancellation implemented. Simulator uses persisted timestamps; optional worker. |
-| M3 | Exact /api/eval/token implemented; all eight MCP tools and real client integration pending. |
+| M3 | Exact /api/eval/token and /mcp with official MCP SDK Streamable HTTP. Eight typed tools, per-request bearer authentication and official SDK client tests; public deployment remains pending. |
 | M4 | Not implemented. |
 | M5 | Diet, allergen, city, restaurant availability, persisted explicit caps and two-stage budget/high-value checkout enforced by services. Raw descriptions excluded. Agent-side human yes gate and injection testing remain. |
 | M6 | Dataset audit and backend tests only. No LLM intent evaluation, success rate, tool counts, latency or cost claimed. |
@@ -112,6 +122,8 @@ Day 1 is a unit/integration test suite, not the 25+ sample-intent end-to-end eva
 
 | 22 Dec 2026 | ChatGPT implemented Day 2 typed commerce services, checkout confirmation, simulator, incremental migration and tests. | Review, reproduce tests and document your own changes. |
 
+| 23 Dec 2026 | ChatGPT generated official MCP SDK adapter, shared token verifier, real TCP client tests and smoke client; diagnosed a local proxy configuration failure. | Run the smoke client/Inspector yourself and explain the adapter, authentication and settings. |
+
 Keep the log up to date. Do not claim to have written or verified work you have not personally reviewed.
 
 ## Git
@@ -134,6 +146,8 @@ Review git status before committing. The .env, DB, dataset JSON and virtual envi
 
 - ARCHITECTURE.md — target diagrams, data model, invariants and trade-offs.
 - docs/DAY1_GUIDE.md — walkthrough of the code and practice tasks.
+- docs/DAY2_GUIDE.md — commerce and confirmation flow.
+- docs/DAY3_GUIDE.md — official MCP SDK and real-client walkthrough.
 - docs/DATASET_AUDIT.md — measured dataset findings.
 
 ### Verification performed on 21 Dec 2026
@@ -167,3 +181,11 @@ Pricing: no invented delivery fees/taxes in the competition simulation, total is
 - Original and new backend pytest suite: **32 passed, 2 third-party deprecation warnings** in 23.22 seconds. Includes concurrent duplicate confirmation rejection on SQLite, hard budget persistence, allergen/diet/closed traps, profile edits, simulation and cross-user access.
 - Local HTTP-style TestClient smoke test: filtered search produced real D2114 (₹272, 20 min estimated), cart add/preview/place returned successful responses.
 - This is not M6: no LLM agent, no end-to-end sample-intent metrics, no live PostgreSQL or MCP client test yet.
+
+### Verification performed on 23 Dec 2026
+
+- Full backend suite: **36 passed, 3 dependency warnings** in 13.92 seconds.
+- Official MCP SDK client: real TCP connection, negotiated protocol 2025-11-25, eight typed tools, safe search (Mysore Masala Dosa Regular, ₹272, 20 minutes estimated), simulated place/track/cancel, unsafe add rejection and replay rejection. Smoke passed.
+- Official MCP Inspector CLI: tools/list returned exit 0; all eight tool names and input/output schemas verified.
+- Confirmed absent/invalid/expired tokens and unexpected Host header rejected; cross-user tool calls rejected.
+- Hosted URL, PostgreSQL, agent, end-to-end M6 intent metrics and browser/chat UI remain pending.
