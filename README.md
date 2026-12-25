@@ -224,8 +224,9 @@ PYTHONPATH=backend python -m scripts.evaluate --url http://127.0.0.1:8000 --mode
 These rates are published standard paid text rates for Gemini 3.5 Flash-Lite on 24 Dec 2026; check the model and actual tier. For a confirmed free-tier run pass 0 for both, or omit rates to report cost unavailable. The report shows actual usage and an estimated cost, not a bill. No external provider key is bundled.
 
 <!-- LLM_EVAL_START -->
-Actual 25+ case LLM evaluation: **pending**. Running the above command will generate evals/RESULTS.md and replace this block with measured results.
+Latest actual LLM run (2026-12-25T13:42:05.775036+00:00, gemini-3.5-flash-lite): **20/25 (80.0%)**, 0 observed violations; mean 3.96 MCP tools, 38286 ms; estimated model cost unavailable. See [full report](evals/RESULTS.md).
 <!-- LLM_EVAL_END -->
 
 Day 5 local demo baseline (24 Dec 2026): **34/40 tasks (85%), 0 observed constraint violations, 3.42 average MCP tool calls, 502 ms mean end-to-end latency, $0 model cost** (no provider calls); 3/3 supplemental traps passed. See [DEMO_RESULTS.md](evals/DEMO_RESULTS.md) for every case and its result. Final local verification: 44 pytest tests passed (3 dependency warnings, 15.40 s); official MCP SDK smoke passed on a migrated, bulk-seeded local SQLite database. The baseline is not actual LLM task success. The new independent GET /api/orders endpoint is per-user and used to check persistence. Public onboarding and chat endpoints can be throttled by enabling PUBLIC_RATE_LIMITS=1, with single-worker in-memory buckets. Remaining limitations include provider quota, process-local conversation state, no distributed throttling and no verified production deployment.
 
+Observed token usage cost estimate: $0.0757164 at the configured paid-tier rates. Complete cost unavailable due to missing provider usage records.
