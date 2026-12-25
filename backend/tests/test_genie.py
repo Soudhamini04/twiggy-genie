@@ -141,3 +141,38 @@ def test_frontend_routes(genie_server):
             assert (await h.get(url+"/assets/app.js")).status_code==200
             assert (await h.get(url+"/assets/style.css")).status_code==200
     asyncio.run(run())
+
+
+def test_named_conflict_is_shared_between_modes_and_not_a_model_decision(genie_server):
+    url,app=genie_server
+    class MustNotBeCalled:
+        enabled=True
+        model="test"
+        async def complete(self,*args):
+            raise AssertionError("Explicit allergen conflict must not reach model")
+    async def run():
+        async with httpx.AsyncClient(trust_env=False,timeout=30) as h:
+            app.state.agent.provider=MustNotBeCalled()
+            try:
+                a=await new_user(h,url,city="Chennai",diet="nonveg",allergens=["shellfish"])
+                e=await chat(h,url,a,"I want prawn curry")
+                assert "shellfish" in text(e) and "alternative" in text(e)
+                assert not tools(e)
+                assert (await h.get(url+"/api/cart",headers=a)).json()["items"]==[]
+                assert (await h.get(url+"/api/orders",headers=a)).json()==[]
+                b=await new_user(h,url,diet="nonveg",allergens=["egg"])
+                e=await chat(h,url,b,"egg fried rice please")
+                assert "egg restriction" in text(e) and not tools(e)
+            finally:
+                app.state.agent.provider=DemoProvider()
+    asyncio.run(run())
+
+
+def test_direct_conflict_does_not_mistake_exclusions_for_orders():
+    from app.agent.intent import direct_food_conflict
+    profile={"diet":"veg","allergens":["shellfish","peanut"]}
+    assert direct_food_conflict("Order something spicy, no prawn curry, no peanuts",profile,{}) is None
+    assert direct_food_conflict("Order vegetable rice without peanut chutney",profile,{}) is None
+    assert "shellfish" in direct_food_conflict("Order prawn curry",profile,{})
+    assert "veg diet" in direct_food_conflict("Chicken biryani for two",profile,{})
+    assert direct_food_conflict("Find egg-free fried rice",profile,{}) is None

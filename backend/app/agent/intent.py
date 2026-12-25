@@ -116,3 +116,59 @@ def is_ambiguous(text):
     if len(t.split()) <= 2 and not parse_search(t).get("query") and not parse_search(t).get("cuisine") and not constraints(t):
         return True
     return False
+
+
+# Conservative shortcuts for plainly requested, explicitly named ingredients.
+# These are UX refusals, not a substitute for canonical catalogue validation.
+NAMED_ALLERGEN_DISHES = (
+    (r"(?:prawn|shrimp)\s+(?:curry|masala|fry|biryani)", "shellfish"),
+    (r"crab\s+(?:curry|masala|fry)", "shellfish"),
+    (r"lobster\s+(?:curry|masala)", "shellfish"),
+    (r"egg\s+(?:fried rice|curry|biryani|omelette)", "egg"),
+    (r"peanut\s+(?:chikki|chutney|salad)", "peanut"),
+    (r"(?:paneer\s+(?:biryani|tikka|curry|masala)|kadai\s+paneer|butter\s+chicken)", "dairy"),
+)
+NAMED_MEAT_DISHES = (
+    r"(?:chicken|mutton|prawn|shrimp|crab|fish)\s+(?:biryani|curry|masala|fry|tikka|rice)",
+    r"butter\s+chicken", r"rogan\s+josh",
+)
+NAMED_EGG_DISHES = (r"egg\s+(?:fried rice|curry|biryani|omelette)",)
+
+
+def requested_match(text, pattern):
+    """Ignore a dish mentioned as something to avoid, not something to add."""
+    for match in re.finditer(r"\b(?:"+pattern+r")\b", text):
+        prefix = text[:match.start()]
+        suffix = text[match.end():]
+        if re.search(r"\b(?:no|not|without|avoid|excluding|allergic to|allergy to|don't want|do not want|instead of|free of)\s+(?:any\s+|the\s+)?$",prefix):
+            continue
+        if re.match(r"\s*[- ]?free\b",suffix):
+            continue
+        return match.group(0)
+    return None
+
+
+def direct_food_conflict(message, profile, restrictions):
+    """Explain obvious contradictions consistently in both demo and LLM mode.
+
+    We only detect explicitly named ingredient/dish combinations. The backend
+    still validates structured allergen labels, diet, city, etc. for every dish.
+    """
+    text = clean(message)
+    allergens = set(profile.get("allergens", [])) | set(restrictions.get("exclude_allergens", []))
+    for pattern, allergen in NAMED_ALLERGEN_DISHES:
+        requested = requested_match(text, pattern)
+        if requested and allergen in allergens:
+            return (f"I can't add {requested} because it conflicts with your {allergen.replace('_',' ')} restriction. "
+                    f"Would you like me to look for a compatible alternative instead?")
+    rank = {"nonveg":0, "eggetarian":1, "veg":2, "jain":3}
+    diet = max((profile.get("diet","nonveg"), restrictions.get("diet","nonveg")),key=rank.get)
+    patterns = list(NAMED_MEAT_DISHES) if diet != "nonveg" else []
+    if diet in {"veg","jain"}:
+        patterns += list(NAMED_EGG_DISHES)
+    for pattern in patterns:
+        requested = requested_match(text,pattern)
+        if requested:
+            return (f"I can't add {requested} because it conflicts with your {diet} diet. "
+                    "Would you like me to look for a compatible alternative instead?")
+    return None

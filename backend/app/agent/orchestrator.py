@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .intent import (affirmative, negative, clean, constraints, merge_constraints,
-                     parse_search, is_ambiguous, quantity)
+                     parse_search, is_ambiguous, quantity, direct_food_conflict)
 from .mcp_client import connect, invoke, MCPToolFailure
 from .provider import ChatProvider, ProviderError
 
@@ -226,6 +226,11 @@ class Agent:
                             await call("add_to_cart",{"dish_id":cart["items"][0]["id"],"operation":"set","quantity":quantity(t,2)})
                             reply=await preview()
                         else: reply="Which item should I change the quantity of?"
+                    elif (conflict := direct_food_conflict(message,profile,state.restrictions)):
+                        # A named ingredient explicitly contradicts the saved or
+                        # current preference; explain before asking the model.
+                        state.suggestions=[]
+                        reply=conflict
                     elif is_ambiguous(message) and not state.history:
                         reply="What are you craving — something spicy, a light meal, biryani, or dessert?"
                     elif self.provider.enabled:
@@ -251,14 +256,6 @@ class Agent:
         if dish_id:
             await call("add_to_cart",{"dish_id":dish_id,"quantity":qty})
             return await preview()
-        # A direct allergy conflict on named foods is rejected even before search.
-        allergens=set(profile["allergens"]) | set(state.restrictions.get("exclude_allergens",[]))
-        if ("prawn" in t or "shrimp" in t) and "shellfish" in allergens:
-            return "I can't recommend prawn curry because of your shellfish allergy. Would you like a shellfish-free alternative?"
-        if "egg fried rice" in t and "egg" in allergens:
-            return "Egg fried rice conflicts with your egg allergy. Would you like egg-free fried rice instead?"
-        if "chicken" in t and profile["diet"] in {"veg","jain","eggetarian"}:
-            return "Chicken conflicts with your saved diet. Would you like a compatible vegetarian alternative?"
         if "view cart" in t or t=="cart":
             cart=await call("view_cart")
             return f"Your cart total is {money(cart['total'])}." if cart["items"] else "Your cart is empty."
