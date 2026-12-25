@@ -230,3 +230,18 @@ Latest actual LLM run (2026-12-25T13:42:05.775036+00:00, gemini-3.5-flash-lite):
 Day 5 local demo baseline (24 Dec 2026): **34/40 tasks (85%), 0 observed constraint violations, 3.42 average MCP tool calls, 502 ms mean end-to-end latency, $0 model cost** (no provider calls); 3/3 supplemental traps passed. See [DEMO_RESULTS.md](evals/DEMO_RESULTS.md) for every case and its result. Final local verification: 44 pytest tests passed (3 dependency warnings, 15.40 s); official MCP SDK smoke passed on a migrated, bulk-seeded local SQLite database. The baseline is not actual LLM task success. The new independent GET /api/orders endpoint is per-user and used to check persistence. Public onboarding and chat endpoints can be throttled by enabling PUBLIC_RATE_LIMITS=1, with single-worker in-memory buckets. Remaining limitations include provider quota, process-local conversation state, no distributed throttling and no verified production deployment.
 
 Observed token usage cost estimate: $0.0757164 at the configured paid-tier rates. Complete cost unavailable due to missing provider usage records.
+
+## Final Deployment Validation - 25 December 2026
+
+- Automated tests: 57/57 passed.
+- Completed live LLM benchmark: 20/25 (80%).
+- Observed constraint violations: 0.
+- Average MCP tool calls: 3.96.
+- Average latency: 38.286 seconds.
+- Observed token cost estimate: $0.0757164 at configured rates; complete cost unavailable due to missing usage records.
+- Post-update targeted diagnostic: 2/6 official cases and 3/3 supplemental safety cases passed, with zero observed violations.
+- Four official requests could not be fulfilled using the supplied catalogue.
+- A subsequent full rerun was interrupted after connection errors; its incomplete results are not used as the published benchmark.
+
+AI assistance: ChatGPT assisted with implementation, regression tests, evaluation analysis, and reliability improvements. The project owner ran the tests and deployed the application.
+
