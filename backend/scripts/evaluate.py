@@ -335,6 +335,7 @@ def main():
     p.add_argument("--url",default="http://127.0.0.1:8000")
     p.add_argument("--mode",choices=["llm","demo"],default="llm")
     p.add_argument("--limit",type=int,default=40)
+    p.add_argument("--case-ids",nargs="+",help="Run selected official and supplemental IDs only; cannot update README")
     p.add_argument("--input-usd-per-million",type=float)
     p.add_argument("--output-usd-per-million",type=float)
     p.add_argument("--report",type=Path,default=ROOT/"evals"/"RESULTS.md")
@@ -348,6 +349,10 @@ def main():
         p.error("use default evals/RESULTS.md for README updates")
     if args.update_readme and (args.mode!="llm" or args.limit<25):
         p.error("README LLM summary requires an actual LLM run of 25+ cases")
+    if args.update_readme and args.case_ids:
+        p.error("selected-case diagnostics cannot replace the full README benchmark")
+    if args.case_ids and args.report.resolve()==(ROOT/"evals"/"RESULTS.md").resolve():
+        p.error("selected-case diagnostics need a separate --report path")
     if not 1<=args.limit<=40:
         p.error("limit must be between 1 and 40")
     rates=None
@@ -360,6 +365,15 @@ def main():
     if parsed.scheme not in {"https","http"} or (parsed.scheme=="http" and parsed.hostname not in {"127.0.0.1","localhost","::1"}):
         p.error("use HTTPS for remote servers")
     cases,restaurants,dishes=read_data()
+    selected=cases[:args.limit]+([] if args.no_extras else EXTRA)
+    if args.case_ids:
+        by_id={str(c["id"]):c for c in cases+([] if args.no_extras else EXTRA)}
+        ids=list(dict.fromkeys(i.upper() for i in args.case_ids))
+        if any(i not in by_id for i in ids):
+            p.error("unknown case ID (or supplemental case excluded by --no-extras)")
+        selected=[by_id[i] for i in ids]
+        if not any(isinstance(c["id"],int) for c in selected):
+            p.error("include at least one official case for the summary")
     rows=[]; extras=[]
     with httpx.Client(timeout=180,trust_env=False) as http:
         get_json(http,"GET",base+"/api/health")
@@ -368,7 +382,7 @@ def main():
         mode=get_json(http,"GET",base+"/api/chat/mode",{"Authorization":"Bearer "+token})
         if mode["mode"]!=args.mode:
             p.error(f"server runs {mode['mode']}, requested {args.mode}; restart with correct configuration")
-        for case in cases[:args.limit]+([] if args.no_extras else EXTRA):
+        for case in selected:
             row=execute(http,base,case,restaurants,dishes,args.mode)
             (extras if isinstance(case["id"],str) else rows).append(row)
             print(f"{str(case['id']):>3} {'PASS' if row['success'] else 'FAIL'} {row['tool_calls']:>2} tools {row['latency_ms']:>6} ms — {row['reason']}",flush=True)

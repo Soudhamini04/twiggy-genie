@@ -8,6 +8,8 @@ ALLERGEN_PATTERNS = {
 }
 WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
          "ek": 1, "do": 2, "teen": 3}
+NAMED_DISHES = ("mysore masala dosa", "paneer biryani", "chicken biryani", "prawn curry", "egg fried rice",
+                "butter chicken", "masala dosa", "paneer tikka", "dal makhani", "fried rice", "idli")
 YES = re.compile(r"^(yes|yes please|yes order it|yes place (?:the )?order|confirm|confirm order|place (?:the )?order|haan|ha|han|haan karo|go ahead|proceed|sure)[.! ]*$", re.I)
 NO = re.compile(r"^(no|no thanks|no thank you|not now|don't order|do not order|cancel|cancel it|nahi|nahin)[.! ]*$", re.I)
 
@@ -85,8 +87,7 @@ def parse_search(text):
     elif "spicy" in t or "teekha" in t:
         params["min_spice"] = 3
     # Specific dishes must never be substituted silently for a named dish.
-    for phrase in ("paneer biryani","chicken biryani","prawn curry","egg fried rice","butter chicken",
-                   "masala dosa","paneer tikka","dal makhani","fried rice","idli","biryani","paneer","dosa"):
+    for phrase in (*NAMED_DISHES, "biryani", "paneer", "dosa"):
         if phrase in t:
             params["query"] = phrase
             break
@@ -105,6 +106,43 @@ def parse_search(text):
         params["dish_id"] = dish_id.group(0).upper()
     params["quantity"] = quantity(t)
     return params
+
+
+def exact_order_target(text):
+    """Recognize simple, positive single-item orders with an explicit target.
+
+    This is deliberately narrow: suggestions, alternatives and complicated
+    sentences continue to the normal planner. IDs refer to actual catalogue IDs.
+    """
+    t = clean(text).rstrip(".! ")
+    if re.search(r"\b(?:or|and|not|instead|except|avoid|without|don't|no)\b", t):
+        return None
+    command = re.match(r"^(?:please\s+)?(?:order|get me|add|i want|i'd like)\s+", t)
+    body = t[command.end():] if command else t
+    restaurant = None
+    if " from " in " " + body and command:
+        source = re.fullmatch(r"(.*?)\bfrom\s+([\w '&.-]+?)(?:\s+whatever (?:they|you) recommend)?", body)
+        if source:
+            body, restaurant = source[1].strip(), source[2].strip()
+            if re.match(r"^(?:any|a|an|nearby|some|the)\b", restaurant):
+                return None
+        else:
+            return None
+    if not body and restaurant:
+        return {"restaurant": restaurant, "quantity": 1}
+    qty = r"(?:\d+|" + "|".join(WORDS) + r")"
+    body = re.sub(r"^(?:" + qty + r"|a|an)\s+", "", body)
+    # Only accept simple trailing serving/purpose phrases, not free-form edits.
+    body = re.sub(r"\s+for\s+(?:" + qty + r"|(?:the|my|our)\s+(?:office|team|family|friends|group))$", "", body)
+    body = re.sub(r"\s+please$", "", body).strip()
+    match = re.fullmatch(r"(?:(?P<name>[^()]+?)\s+)?\(?(?P<id>d\d{4})\)?", body)
+    if match and command:
+        return {"dish_id": match["id"].upper(), "dish_name": (match["name"] or "").strip() or None,
+                "restaurant": restaurant, "quantity": quantity(t)}
+    for name in NAMED_DISHES:
+        if body in {name, name + "s"}:
+            return {"dish_name": name, "restaurant": restaurant, "quantity": quantity(t)}
+    return None
 
 
 def is_ambiguous(text):

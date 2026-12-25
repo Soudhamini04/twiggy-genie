@@ -11,7 +11,9 @@ DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 
 class ProviderError(Exception):
-    pass
+    def __init__(self, message, *, status_code=None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def provider_error(code, guidance):
@@ -89,7 +91,7 @@ class ChatProvider:
                 404: "Check the base URL and model availability.",
                 429: "Check API quota, rate limits and billing tier.",
             }.get(response.status_code, "Check provider status and API configuration.")
-            raise ProviderError(f"Provider returned HTTP {response.status_code}; {guidance}")
+            raise ProviderError(f"Provider returned HTTP {response.status_code}; {guidance}", status_code=response.status_code)
         try:
             data = response.json()
         except ValueError:

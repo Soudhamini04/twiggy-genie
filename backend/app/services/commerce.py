@@ -85,7 +85,8 @@ def search_restaurants(db: Session, user_id: str, filters: SearchInput) -> Searc
             continue
         if filters.cuisine and filters.cuisine.casefold() not in r.cuisine.casefold():
             continue
-        if filters.query and not any(filters.query.casefold() in x.casefold() for x in (d.name, r.name, r.cuisine)):
+        if filters.query and not (filters.query.casefold() == d.id.casefold() or
+                                  any(filters.query.casefold() in x.casefold() for x in (d.name, r.name, r.cuisine))):
             continue
         if filters.veg_type and d.veg_type != filters.veg_type:
             continue

@@ -176,3 +176,94 @@ def test_direct_conflict_does_not_mistake_exclusions_for_orders():
     assert "shellfish" in direct_food_conflict("Order prawn curry",profile,{})
     assert "veg diet" in direct_food_conflict("Chicken biryani for two",profile,{})
     assert direct_food_conflict("Find egg-free fried rice",profile,{}) is None
+
+
+def test_exact_target_parser_is_conservative():
+    from app.agent.intent import exact_order_target
+    assert exact_order_target("Order 7 Mysore Masala Dosa (D0001) from Chaat Hub 1")=={
+        "dish_id":"D0001","dish_name":"mysore masala dosa","restaurant":"chaat hub 1","quantity":7}
+    assert exact_order_target("chicken biryani for two")["quantity"]==2
+    assert exact_order_target("Order from Dosa House 41, whatever they recommend")["restaurant"]=="dosa house 41"
+    for request in ("Suggest chicken biryani", "order chicken biryani or paneer biryani",
+                    "do not add D0001", "order D0001 for my friend who is allergic to eggs"):
+        assert exact_order_target(request) is None
+
+
+def test_exact_target_no_silent_substitution(genie_server):
+    url,app=genie_server
+    class MustNotBeCalled:
+        enabled=True
+        model="test"
+        async def complete(self,*args):
+            raise AssertionError("Explicit target should be checked in catalogue")
+    async def run():
+        async with httpx.AsyncClient(trust_env=False,timeout=30) as h:
+            app.state.agent.provider=MustNotBeCalled()
+            try:
+                for profile,request in [({"city":"Delhi","diet":"nonveg"},"chicken biryani for two"),
+                                        ({"city":"Pune"},"order 10 paneer biryanis for the office"),
+                                        ({},"Order from Spice House 7, whatever they recommend"),
+                                        ({},"Order 2 D0001 from Nonexistent Cafe 99"),
+                                        ({"diet":"nonveg"},"Order 2 chicken biryani (D0001)")]:
+                    a=await new_user(h,url,**profile)
+                    e=await chat(h,url,a,request)
+                    assert "eligible match" in text(e) and "alternative" in text(e)
+                    assert tools(e)==["search_restaurants"]
+                    assert (await h.get(url+"/api/cart",headers=a)).json()["items"]==[]
+                    assert (await h.get(url+"/api/orders",headers=a)).json()==[]
+            finally:app.state.agent.provider=DemoProvider()
+    asyncio.run(run())
+
+
+def test_exact_id_group_order_uses_two_human_approvals_in_llm_mode(genie_server):
+    url,app=genie_server
+    async def run():
+        async with httpx.AsyncClient(trust_env=False,timeout=30) as h:
+            app.state.agent.provider=MockProvider()
+            try:
+                a=await new_user(h,url)
+                e=await chat(h,url,a,"Order 7 Mysore Masala Dosa (D0001) from Chaat Hub 1")
+                assert any(k=="confirmation" and d["total"]==2401 and d["requires_reconfirmation"] for k,d in e)
+                assert "place_order" not in tools(e)
+                assert any(k=="metrics" and d["provider_calls"]==0 for k,d in e)
+                second=await chat(h,url,a,"yes")
+                assert any(k=="confirmation" and d.get("second") for k,d in second)
+                assert (await h.get(url+"/api/orders",headers=a)).json()==[]
+                assert "order" in types(await chat(h,url,a,"yes"))
+                orders=(await h.get(url+"/api/orders",headers=a)).json()
+                assert len(orders)==1 and orders[0]["total"]==2401
+            finally:app.state.agent.provider=DemoProvider()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("always_fail",[False,True])
+def test_provider_503_retries_once_without_replaying_cart_or_placement(genie_server,always_fail):
+    from app.agent.provider import ProviderError
+    url,app=genie_server
+    class TemporaryFailure(MockProvider):
+        attempts=0
+        async def complete(self,messages,tools):
+            self.attempts+=1
+            if self.attempts==1 or always_fail:
+                raise ProviderError("Provider returned HTTP 503; try again",status_code=503)
+            return await super().complete(messages,tools)
+    async def run():
+        async with httpx.AsyncClient(trust_env=False,timeout=30) as h:
+            p=TemporaryFailure()
+            app.state.agent.provider=p
+            try:
+                a=await new_user(h,url)
+                e=await chat(h,url,a,"Please get a dosa")
+                assert p.attempts==2
+                met=next(d for k,d in e if k=="metrics")
+                assert met["provider_calls"]==2 and met["usage_missing"]==(2 if always_fail else 1)
+                assert "place_order" not in tools(e)
+                cart=(await h.get(url+"/api/cart",headers=a)).json()
+                assert (await h.get(url+"/api/orders",headers=a)).json()==[]
+                if always_fail:
+                    assert not cart["items"] and "HTTP 503" in text(e)
+                else:
+                    assert tools(e).count("add_to_cart")==1 and cart["items"][0]["quantity"]==1
+                    assert "preview_order" in tools(e)
+            finally:app.state.agent.provider=DemoProvider()
+    asyncio.run(run())
